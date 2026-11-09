@@ -44,6 +44,13 @@ target_include_directories(tile_overlay_cell_test PRIVATE "${CMAKE_SOURCE_DIR}/s
 target_link_libraries(tile_overlay_cell_test PRIVATE Lua::Lua)
 add_test(NAME tile_overlay_cell_test COMMAND tile_overlay_cell_test)
 
+# In-memory rendering only: no vtm session or subprocess is started.
+add_executable(dtvt_resize_render_test "dtvt_resize_render_test.cpp")
+target_include_directories(dtvt_resize_render_test PRIVATE "${CMAKE_SOURCE_DIR}/src"
+                                                           ${LUA_INCLUDE_DIR})
+target_link_libraries(dtvt_resize_render_test PRIVATE Lua::Lua)
+add_test(NAME dtvt_resize_render_test COMMAND dtvt_resize_render_test)
+
 add_executable(ansi_sgr_state_machine_test "ansi_sgr_state_machine_test.cpp")
 target_include_directories(ansi_sgr_state_machine_test PRIVATE "${CMAKE_SOURCE_DIR}/src"
                                                                ${LUA_INCLUDE_DIR})

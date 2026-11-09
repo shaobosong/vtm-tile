@@ -298,7 +298,6 @@
         link stream; // dtvt: Event handler.
         flag active; // dtvt: Terminal lifetime.
         si32 opaque; // dtvt: Object transparency on d_n_d (no pro::cache).
-        si32 nodata; // dtvt: Show splash "No signal".
         face splash; // dtvt: "No signal" splash.
         page errmsg; // dtvt: Overlay error message.
         vtty ipccon; // dtvt: IPC connector. Should be destroyed first.
@@ -337,7 +336,6 @@
                 ipccon.payoff();
             }
             errmsg = genmsg(msgs::no_signal);
-            nodata = {};
             stream.syswinsz.freeze().thing.winsize = {};
             active.exchange(true);
             auto spawn_size = base::size();
@@ -414,13 +412,14 @@
                 backup.reset(); // Backup should dtored under the lock.
             });
         }
-        // dtvt: Splash screen if there is no next frame.
+        // dtvt: Startup splash or the last frame while a resize is pending.
         void fallback(core const& canvas, bool forced = faux, bool show_msg = true)
         {
             auto size = base::size();
-            if (splash.size() != size || forced)
+            if (splash.size() != size || forced || !show_msg)
             {
                 splash.size(size);
+                splash.wipe();
                 auto parent_id = id_t{}; // Handover control to the parent if no response.
                 if (auto parent = base::parent()) parent_id = parent->id;
                 if (canvas.size())
@@ -451,8 +450,7 @@
         dtvt()
             : stream{*this },
               active{ true },
-              opaque{ 0xFF },
-              nodata{      }
+              opaque{ 0xFF }
         {
             LISTEN(tier::release, input::events::device::mouse::any, gear)
             {
@@ -550,10 +548,8 @@
                 if (value == -1) value = opaque;
                 else             opaque = value;
             };
-            auto& maxoff = base::field(span{ span::period::den / std::max(1, ui::skin::globals().maxfps) }); // dtvt: Max delay before showing "No signal".
             LISTEN(tier::general, e2::config::fps, fps)
             {
-                maxoff = span{ span::period::den / std::max(1, fps) };
                 if (fps > 0)
                 {
                     stream.fps.send(*this, fps);
@@ -564,7 +560,7 @@
                 auto size = base::size();
                 auto lock = stream.bitmap_dtvt.freeze();
                 auto& canvas = lock.thing.image;
-                if (nodata == canvas.hash()) // " No signal " on timeout > 1/60s
+                if (!canvas.hash()) // No frame has arrived yet.
                 {
                     fallback(canvas);
                     fill(parent_canvas, splash);
@@ -576,19 +572,10 @@
                 }
                 else if (canvas.size())
                 {
-                    while (size != canvas.size()) // Always waiting for the correct frame.
-                    {
-                        if (!active) return;
-                        if (std::cv_status::timeout == lock.wait_for(maxoff)
-                         && size != canvas.size())
-                        {
-                            nodata = canvas.hash();
-                            fallback(canvas, faux, faux);
-                            fill(parent_canvas, splash);
-                            return;
-                        }
-                    }
-                    fill(parent_canvas, canvas);
+                    // A size mismatch is normal during resizing. Render the latest
+                    // frame without waiting; incoming bitmaps already request redraw.
+                    fallback(canvas, faux, faux);
+                    fill(parent_canvas, splash);
                 }
             };
         }
