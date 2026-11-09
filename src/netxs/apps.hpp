@@ -446,6 +446,13 @@ namespace netxs::app::shared
                     auto& dtvt_inst = *dtvt;
                     auto& term_inst = boss;
                     boss.defcfg.def_atexit = ui::term::commands::atexit::ask;
+                    #if defined(__ANDROID__)
+                    // The APK owns disconnect/reconnect UI; Termux keeps the CLI prompt.
+                    if (auto managed = ::getenv("VTM_ANDROID_CONNECTION_MANAGED"); managed && view{ managed } == "1")
+                    {
+                        boss.defcfg.def_atexit = ui::term::commands::atexit::close;
+                    }
+                    #endif
                     if constexpr (!debugmode) // Forced disabling of logging for the controlling terminal.
                     {
                         boss.defcfg.allow_logs = faux;

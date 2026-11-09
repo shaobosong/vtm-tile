@@ -1,0 +1,89 @@
+package io.vtm.tile
+
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.layout.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
+import java.util.UUID
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import org.junit.Rule
+import org.junit.Test
+import org.junit.Assert.*
+
+/** Editor-only tests: never start or terminate a workspace process. */
+class LocalProfileUiTest {
+    @get:Rule val compose=createComposeRule()
+    @Test fun profileMenusUseEditToRenameAndPersistCardName() {
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val root=File(context.cacheDir,"profile-menu-"+UUID.randomUUID())
+        try {
+            val store=LocalProfileStore(root)
+            val profile=LocalProfile(name="我的服务器",host="example.test",user="test")
+            store.save(profile)
+            val names=store.load().items.map{it.name}
+            compose.setContent {MaterialTheme {
+                Column {LocalProfilesPanel(store,true,null,{error("UI test must not launch a process")})}
+            }}
+            names.forEach{name->
+                compose.onNodeWithContentDescription("管理配置集 $name").performClick()
+                compose.onNodeWithText("重命名").assertDoesNotExist()
+                compose.onNodeWithText("复制").assertIsDisplayed()
+                compose.onNodeWithText("删除").assertIsDisplayed()
+                compose.onNodeWithText("编辑").performClick()
+                compose.onNodeWithTag("local-profile-name").assertTextEquals(name)
+                compose.onNodeWithText("取消").performClick()
+            }
+            compose.onNodeWithContentDescription("管理配置集 ${profile.name}").performClick()
+            compose.onNodeWithText("编辑").performClick()
+            compose.onNodeWithTag("local-profile-name").performTextReplacement("生产工作区")
+            compose.onNodeWithTag("local-profile-save").performClick()
+            compose.onNodeWithText("生产工作区").assertIsDisplayed()
+            compose.runOnIdle{assertEquals("生产工作区",store.load().items.single{it.id==profile.id}.name)}
+        } finally {
+            File(root,"profiles.json").delete();File(root,"profiles.tmp").delete();root.delete()
+        }
+    }
+    @Test fun cancelDoesNotSaveDraft() {
+        var saved:LocalProfile?=null;var dismissed=false
+        compose.setContent {MaterialTheme{LocalProfileEditor(LocalProfile.default().copy(host="example.test",user="test"),{dismissed=true},{saved=it;null})}}
+        compose.onNodeWithTag("local-profile-name").performTextReplacement("新名称")
+        compose.onNodeWithText("取消").performClick()
+        compose.runOnIdle{assertTrue(dismissed);assertNull(saved)}
+    }
+    @Test fun rejectsEmptyNameAndSavesCorrectedDraft() {
+        var saved:LocalProfile?=null
+        compose.setContent {MaterialTheme{LocalProfileEditor(LocalProfile.default().copy(host="example.test",user="test"),{},{saved=it;null})}}
+        compose.onNodeWithTag("local-profile-name").performTextReplacement("")
+        compose.onNodeWithTag("local-profile-save").performClick()
+        compose.runOnIdle{assertNull(saved)}
+        compose.onNodeWithText("配置名称不能为空").assertExists()
+        compose.onNodeWithTag("local-profile-name").performTextReplacement("我的配置")
+        compose.onNodeWithTag("local-profile-save").performClick()
+        compose.runOnIdle{assertEquals("我的配置",saved?.name)}
+    }
+    private fun narrowCards(dark:Boolean) {
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val root=File(context.cacheDir,"profile-ui-"+UUID.randomUUID())
+        try {
+            val store=LocalProfileStore(root)
+            val profile=LocalProfile(name="很长的工作区配置名称用于验证窄屏省略和按钮边界",directory="很长的目录/包含空格和中文")
+            store.save(profile)
+            compose.setContent {MaterialTheme(colorScheme=workspaceColors(dark)) {
+                Column(Modifier.width(320.dp).padding(16.dp)) {LocalProfilesPanel(store,true,null,{error("UI layout test must not launch a process")})}
+            }}
+            compose.onNodeWithTag("local-profile-launch").assertIsDisplayed()
+            val card=compose.onNodeWithTag("local-profile-card-${profile.id}").fetchSemanticsNode().boundsInRoot
+            val button=compose.onNodeWithTag("local-profile-launch").fetchSemanticsNode().boundsInRoot
+            assertEquals(card.left,button.left,1f);assertEquals(card.right,button.right,1f)
+            assertTrue(button.top>=card.bottom)
+        } finally {
+            File(root,"profiles.json").delete();File(root,"profiles.tmp").delete();root.delete()
+        }
+    }
+    @Test fun lightCardsFitNarrowScreen()=narrowCards(false)
+    @Test fun darkCardsFitNarrowScreen()=narrowCards(true)
+
+}

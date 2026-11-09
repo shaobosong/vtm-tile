@@ -1,0 +1,65 @@
+package io.vtm.tile
+
+import android.content.Context
+import android.content.ContextWrapper
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.*
+import org.junit.Test
+
+class SettingsStoreTest {
+    @Test fun migratesLegacyLayoutAndCommitsTheWholePageInOnePreferenceEdit() {
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val prefix="codex-settings-${java.util.UUID.randomUUID()}-"
+        val isolated=object:ContextWrapper(context) {
+            override fun getSharedPreferences(name:String,mode:Int)=super.getSharedPreferences(prefix+name,mode)
+        }
+        try {
+            val old=KeyLayout(rows=listOf(listOf("tab","enter")))
+            isolated.getSharedPreferences("shortcuts",Context.MODE_PRIVATE).edit().putString("layout",old.encode()).commit()
+            val store=WorkspaceSettingsStore(isolated)
+            assertFalse(store.load().keepAlive)
+            store.save(store.load().copy(keepAlive=true))
+            assertTrue(WorkspaceSettingsStore(isolated).load().keepAlive)
+            store.save(store.load().copy(keepAlive=false))
+            assertFalse(WorkspaceSettingsStore(isolated).load().keepAlive)
+            assertFalse(store.load().terminalGestureDrag)
+            store.save(store.load().copy(terminalGestureDrag=true))
+            assertTrue(WorkspaceSettingsStore(isolated).load().terminalGestureDrag)
+            store.save(store.load().copy(terminalGestureDrag=false))
+            assertFalse(store.load().terminalFit)
+            store.save(store.load().copy(terminalFit=true))
+            assertTrue(WorkspaceSettingsStore(isolated).load().terminalFit)
+            store.save(store.load().copy(terminalFit=false))
+            assertFalse(WorkspaceSettingsStore(isolated).load().terminalFit)
+            assertEquals(WorkspaceBackground(),store.load().background)
+            store.preferences.edit().putString("backgroundImage","legacy.png").remove("backgroundDim").commit()
+            assertEquals(0f,store.load().background.dim)
+            store.save(store.load().copy(background=store.load().background.copy(dim=.65f)))
+            assertEquals(.65f,WorkspaceSettingsStore(isolated).load().background.dim)
+            store.preferences.edit().remove("backgroundImage").remove("backgroundDim").commit()
+            assertEquals(.4f,store.load().background.dim)
+            listOf(WorkspaceBackground(),WorkspaceBackground("color",0xFF123456.toInt()),WorkspaceBackground("image",image="test.png")).forEach{background->
+                val value=WorkspaceSettingsValue(background=background)
+                store.save(value)
+                assertEquals(value,WorkspaceSettingsStore(isolated).load())
+            }
+            store.preferences.edit().remove("layout").commit()
+            assertEquals(old,store.load().layout)
+            val saved=WorkspaceSettingsValue("dark",20f,KeyLayout(rows=listOf(listOf("f12"))),18)
+            val observed=mutableListOf<WorkspaceSettingsValue>()
+            val listener=android.content.SharedPreferences.OnSharedPreferenceChangeListener{_,_->observed.add(store.load())}
+            val instrumentation=InstrumentationRegistry.getInstrumentation()
+            instrumentation.runOnMainSync {
+                store.preferences.registerOnSharedPreferenceChangeListener(listener)
+                store.save(saved)
+                store.preferences.unregisterOnSharedPreferenceChangeListener(listener)
+            }
+            assertEquals(saved,store.load());assertTrue(observed.isNotEmpty());assertTrue(observed.all{it==saved})
+            isolated.getSharedPreferences("shortcuts",0).edit().putString("layout",KeyLayout().encode()).commit()
+            assertEquals(saved,store.load())
+        } finally {
+            context.deleteSharedPreferences(prefix+"appearance")
+            context.deleteSharedPreferences(prefix+"shortcuts")
+        }
+    }
+}

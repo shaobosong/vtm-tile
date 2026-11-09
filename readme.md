@@ -56,6 +56,13 @@ vtm --run text
 vtm --run gems
 ```
 
+## Android remote client
+
+The `android/` project provides a lightweight vtm-tile client for Android 9.0+
+(arm64). It connects over SSH using DirectVT, with password or private-key
+authentication and a native mobile connection interface. All sessions and apps run
+on the remote vtm-tile server. See [Android build, installation, and validation](android/README.md).
+
 ## Supported platforms
 
 Termux native arm64 ELF builds are managed in [`termux/`](termux/README.md),

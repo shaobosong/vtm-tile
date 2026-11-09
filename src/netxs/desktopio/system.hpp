@@ -2837,6 +2837,18 @@ namespace netxs::os
                 envp.push_back(nullptr);
                 auto backup = environ;
                 environ = envp.data();
+                #if defined(__ANDROID__)
+                // Keep the VTM "ssh" gateway dispatch while using APK-installed code.
+                if (!args.empty() && args.front() == "ssh")
+                {
+                    if (auto ssh = ::getenv("VTM_SSH_EXECUTABLE"); ssh && *ssh)
+                    {
+                        ::execv(ssh, argv.data());
+                        environ = backup;
+                        return;
+                    }
+                }
+                #endif
                 ::execvp(argv.front(), argv.data());
                 environ = backup;
             #endif

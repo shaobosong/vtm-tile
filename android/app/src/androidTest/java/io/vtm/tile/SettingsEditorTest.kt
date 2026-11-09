@@ -1,0 +1,306 @@
+package io.vtm.tile
+
+import androidx.compose.runtime.*
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.dp
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+
+/** Draft editing and touch tests only. No terminal session or native process is created. */
+class SettingsEditorTest {
+    @get:Rule val compose=createComposeRule()
+    @Test fun keepAliveIsSavedOnlyWhenSettingsAreCommitted() {
+        var saved=WorkspaceSettingsValue()
+        var open by mutableStateOf(true)
+        compose.setContent{MaterialTheme{if(open)WorkspaceSettings(saved,{saved=it},{open=false})}}
+        compose.onNodeWithTag("keep-alive-switch").performScrollTo().assertIsOff().performClick()
+        compose.runOnIdle{assertFalse(saved.keepAlive)}
+        compose.onNodeWithTag("battery-optimization-status").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("电池设置").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription("撤销").performClick()
+        compose.onNodeWithTag("keep-alive-switch").performScrollTo().assertIsOff()
+        compose.onNodeWithContentDescription("重做").performClick()
+        compose.onNodeWithTag("keep-alive-switch").assertIsOn()
+        compose.onNodeWithText("取消").performClick()
+        compose.runOnIdle{assertFalse(saved.keepAlive);open=true}
+        compose.onNodeWithTag("keep-alive-switch").performScrollTo().assertIsOff().performClick()
+        compose.onNodeWithText("保存").performClick()
+        compose.runOnIdle{assertTrue(saved.keepAlive);open=true}
+        compose.onNodeWithTag("keep-alive-switch").performScrollTo().assertIsOn()
+    }
+    @Test fun terminalGestureDragIsSavedOnlyWhenSettingsAreCommitted() {
+        var saved=WorkspaceSettingsValue()
+        var open by mutableStateOf(true)
+        compose.setContent{MaterialTheme{if(open)WorkspaceSettings(saved,{saved=it},{open=false})}}
+        compose.onNodeWithTag("terminal-gesture-drag-switch").performScrollTo().assertIsOff().performClick()
+        compose.runOnIdle{assertFalse(saved.terminalGestureDrag)}
+        compose.onNodeWithContentDescription("撤销").performClick()
+        compose.onNodeWithTag("terminal-gesture-drag-switch").assertIsOff()
+        compose.onNodeWithContentDescription("重做").performClick()
+        compose.onNodeWithTag("terminal-gesture-drag-switch").assertIsOn()
+        compose.onNodeWithText("取消").performClick()
+        compose.runOnIdle{assertFalse(saved.terminalGestureDrag);open=true}
+        compose.onNodeWithTag("terminal-gesture-drag-switch").performScrollTo().assertIsOff().performClick()
+        compose.onNodeWithText("保存").performClick()
+        compose.runOnIdle{assertTrue(saved.terminalGestureDrag);open=true}
+        compose.onNodeWithTag("terminal-gesture-drag-switch").performScrollTo().assertIsOn()
+    }
+    @Test fun terminalFitIsSavedOnlyWhenSettingsAreCommitted() {
+        var saved=WorkspaceSettingsValue()
+        var open by mutableStateOf(true)
+        compose.setContent{MaterialTheme{if(open)WorkspaceSettings(saved,{saved=it},{open=false})}}
+        compose.onNodeWithTag("terminal-fit-switch").performScrollTo().assertIsOff().performClick()
+        compose.runOnIdle{assertFalse(saved.terminalFit)}
+        compose.onNodeWithContentDescription("撤销").performClick()
+        compose.onNodeWithTag("terminal-fit-switch").assertIsOff()
+        compose.onNodeWithContentDescription("重做").performClick()
+        compose.onNodeWithTag("terminal-fit-switch").assertIsOn()
+        compose.onNodeWithText("取消").performClick()
+        compose.runOnIdle{assertFalse(saved.terminalFit);open=true}
+        compose.onNodeWithTag("terminal-fit-switch").performScrollTo().assertIsOff().performClick()
+        compose.onNodeWithText("保存").performClick()
+        compose.runOnIdle{assertTrue(saved.terminalFit);open=true}
+        compose.onNodeWithTag("terminal-fit-switch").performScrollTo().assertIsOn()
+    }
+    private fun previewSurvivesScrolling(scroll:Boolean) {
+        val rows=listOf(listOf("ctrl","esc","tab","enter"))+List(2){List(8){"esc"}}
+        compose.setContent{MaterialTheme{WorkspaceSettings(WorkspaceSettingsValue(layout=KeyLayout(scroll=scroll,rows=rows)),{},{})}}
+        val preview=compose.onNodeWithTag("shortcut-preview")
+        val ctrl=compose.onNode(hasContentDescription("Ctrl") and hasAnyAncestor(hasTestTag("shortcut-preview")))
+        preview.performScrollTo().assertIsDisplayed()
+        ctrl.performClick()
+        val original=preview.fetchSemanticsNode()
+        val height=original.layoutInfo.height
+        repeat(3) {
+            compose.onNodeWithText("＋ 添加一行").performScrollTo().assertIsDisplayed()
+            preview.assertIsNotDisplayed()
+            // Offscreen content must remain composed, including its interactive state.
+            assertEquals(original.id,preview.fetchSemanticsNode().id)
+            ctrl.assert(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.StateDescription,"单次"))
+            preview.performScrollTo().assertIsDisplayed()
+            assertEquals(height,preview.fetchSemanticsNode().layoutInfo.height)
+            ctrl.assertIsDisplayed()
+        }
+    }
+    @Test fun fixedPreviewSurvivesScrollingToBottomAndBack()=previewSurvivesScrolling(false)
+    @Test fun horizontalPreviewSurvivesScrollingToBottomAndBack()=previewSurvivesScrolling(true)
+    @Test fun swatchesAreEqualAndWheelAndBrightnessEditOneDraft() {
+        val history=SettingsDraftHistory(WorkspaceSettingsValue(background=WorkspaceBackground("color",0xFF101613.toInt())))
+        compose.setContent{MaterialTheme{WorkspaceBackgroundSettings(history)}}
+        compose.onNodeWithTag("background-swatch-0").assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
+        compose.onNodeWithTag("background-swatch-6").assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp).assertIsSelected()
+        compose.onNodeWithTag("background-brightness").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress){it(.8f)}
+        compose.runOnIdle {
+            assertTrue(BackgroundHsv().withColor(history.current.background.color).value>.79f)
+            history.undo()
+            assertEquals(0xFF101613.toInt(),history.current.background.color)
+        }
+        compose.onNodeWithTag("background-color-wheel").performTouchInput{swipe(center,centerRight,200)}
+        compose.runOnIdle {
+            assertNotEquals(0xFF101613.toInt(),history.current.background.color)
+            history.undo()
+            assertEquals(0xFF101613.toInt(),history.current.background.color)
+        }
+    }
+    @Test fun backgroundDraftUsesDefaultLabelAndRetainsLastValidColor() {
+        val history=SettingsDraftHistory(WorkspaceSettingsValue())
+        compose.setContent{MaterialTheme{WorkspaceBackgroundSettings(history)}}
+        compose.onNodeWithText("默认").assertIsSelected()
+        compose.onNodeWithText("纯色").performClick()
+        compose.onNodeWithTag("background-color").performTextReplacement("#123456")
+        compose.runOnIdle{assertEquals(0xFF123456.toInt(),history.current.background.color)}
+        compose.onNodeWithTag("background-color").performTextReplacement("#invalid")
+        compose.runOnIdle{
+            assertEquals(0xFF123456.toInt(),history.current.background.color)
+            history.undo()
+        }
+        compose.onNodeWithText("默认").performClick()
+        compose.runOnIdle{assertEquals("none",history.finish().background.mode)}
+    }
+    @Test fun repeatPreviewIsSingleLineAutomaticAndReflectsTheDraftRate() {
+        var hz by mutableIntStateOf(10)
+        compose.setContent{MaterialTheme{RepeatPreview(hz)}}
+        compose.onNodeWithTag("repeat-preview").assertHeightIsEqualTo(24.dp)
+        compose.onNodeWithContentDescription("自动重复预览，每秒 10 次").assertIsDisplayed()
+        compose.onNodeWithText("按住预览").assertDoesNotExist()
+        compose.runOnIdle{hz=20}
+        compose.onNodeWithContentDescription("自动重复预览，每秒 20 次").assertIsDisplayed()
+        compose.onNodeWithTag("repeat-preview").assertHeightIsEqualTo(24.dp)
+    }
+    @Test fun headerUndoRedoCoversTheWholeDraftAndNewEditClearsRedo() {
+        val initial=WorkspaceSettingsValue()
+        var saved=initial
+        compose.setContent{MaterialTheme{WorkspaceSettings(initial,{saved=it},{})}}
+        compose.onNodeWithContentDescription("撤销").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("重做").assertIsNotEnabled()
+        compose.onNodeWithText("浅色").performClick()
+        compose.onNodeWithContentDescription("撤销").performClick()
+        compose.onNodeWithText("跟随系统").assertIsSelected()
+        compose.onNodeWithContentDescription("重做").performClick()
+        compose.onNodeWithText("浅色").assertIsSelected()
+        compose.onNodeWithTag("font-slider").performTouchInput{swipe(centerLeft,centerRight,200)}
+        compose.onNodeWithContentDescription("撤销").performClick()
+        compose.onNodeWithText("终端字号 · 12").assertIsDisplayed()
+        compose.onNodeWithContentDescription("撤销").performClick()
+        compose.onNodeWithText("跟随系统").assertIsSelected()
+        compose.onNodeWithText("深色").performClick()
+        compose.onNodeWithContentDescription("重做").assertIsNotEnabled()
+        compose.runOnIdle{assertEquals(initial,saved)}
+    }
+    @Test fun holdingUndoAndRedoWalksHistoryAndStopsOnRelease() {
+        val history=SettingsDraftHistory(WorkspaceSettingsValue())
+        history.edit{it.copy(font=14f)}
+        history.edit{it.copy(font=16f)}
+        history.edit{it.copy(font=18f)}
+        compose.setContent{MaterialTheme{SettingsHeader(history)}}
+        compose.mainClock.autoAdvance=false
+        try {
+            compose.onNodeWithContentDescription("撤销").performTouchInput{down(center)}
+            compose.mainClock.advanceTimeBy(850)
+            compose.onNodeWithContentDescription("撤销").performTouchInput{up()}
+            compose.mainClock.advanceTimeByFrame()
+            compose.runOnIdle{assertEquals(12f,history.current.font);assertFalse(history.canUndo)}
+            compose.onNodeWithContentDescription("重做").performTouchInput{down(center)}
+            compose.mainClock.advanceTimeBy(550)
+            compose.onNodeWithContentDescription("重做").performTouchInput{up()}
+            compose.mainClock.advanceTimeByFrame()
+            var stopped=0f
+            compose.runOnIdle{stopped=history.current.font;assertTrue(stopped>12f)}
+            compose.mainClock.advanceTimeBy(1000)
+            compose.runOnIdle{assertEquals(stopped,history.current.font)}
+        } finally {compose.mainClock.autoAdvance=true}
+    }
+    @Test fun undoRemainsAvailableDuringGestureAndRejectsLateFrames() {
+        val history=SettingsDraftHistory(WorkspaceSettingsValue())
+        history.edit{it.copy(theme="dark")}
+        compose.setContent{MaterialTheme{SettingsHeader(history)}}
+        var token=0L
+        compose.runOnIdle{token=history.begin()}
+        compose.onNodeWithContentDescription("撤销").assertIsEnabled()
+        compose.runOnIdle{history.preview(token){it.copy(font=20f)}}
+        compose.onNodeWithContentDescription("撤销").assertIsEnabled().performClick()
+        compose.runOnIdle{history.preview(token){it.copy(font=24f)};assertEquals(12f,history.current.font)}
+    }
+    private fun rowDrag(rollback:Boolean) {
+        val initial=WorkspaceSettingsValue(layout=KeyLayout(rows=listOf(listOf("esc"),listOf("tab"))))
+        var saved=initial
+        compose.setContent{MaterialTheme{WorkspaceSettings(initial,{saved=it},{})}}
+        compose.onNode(hasTestTag("settings-row-0")).performScrollTo()
+        compose.onNode(hasText("上移") and hasAnyAncestor(hasTestTag("settings-row-0"))).assertIsNotEnabled()
+        compose.onNode(hasTestTag("settings-row-1")).performScrollTo()
+        compose.onNode(hasText("下移") and hasAnyAncestor(hasTestTag("settings-row-1"))).assertIsNotEnabled()
+        compose.onNode(hasTestTag("settings-row-0")).performScrollTo()
+        val handleCenter=compose.onNodeWithContentDescription("拖动快捷行 1").fetchSemanticsNode().boundsInRoot.center
+        val list=compose.onNodeWithTag("settings-list")
+        val start=handleCenter-list.fetchSemanticsNode().boundsInRoot.topLeft
+        list.performTouchInput{down(start)}
+        compose.onNodeWithTag("dragged-row-preview").assertIsDisplayed()
+        compose.onNodeWithTag("row-drop-target").assertIsDisplayed()
+        compose.onAllNodes(hasContentDescription("Esc") and hasAnyAncestor(hasTestTag("settings-row-0"))).assertCountEquals(0)
+        compose.onNode(hasContentDescription("Esc") and hasAnyAncestor(hasTestTag("dragged-row-preview"))).assertExists()
+        compose.onNode(hasContentDescription("Tab") and hasAnyAncestor(hasTestTag("settings-row-1"))).assertExists()
+        compose.onNodeWithContentDescription("拖动快捷行 1").assertDoesNotExist()
+        compose.onNodeWithText("保存").assertIsEnabled()
+        compose.onAllNodes(hasText("编辑") and hasAnyAncestor(hasTestTag("settings-row-0"))).assertCountEquals(0)
+        compose.onAllNodes(hasText("编辑") and hasAnyAncestor(hasTestTag("settings-row-1"))).assertCountEquals(0)
+        compose.onNodeWithContentDescription("撤销").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("重做").assertIsNotEnabled()
+        val dy=compose.onNodeWithTag("settings-row-1").fetchSemanticsNode().boundsInRoot.center.y-
+            compose.onNodeWithTag("dragged-row-preview").fetchSemanticsNode().boundsInRoot.center.y+10f
+        list.performTouchInput{moveBy(Offset(0f,dy),16)}
+        compose.onNode(hasTestTag("row-drop-target") and hasAnyAncestor(hasTestTag("settings-row-1"))).assertExists()
+        list.performTouchInput{if(rollback)cancel()else up()}
+        compose.onNodeWithTag("dragged-row-preview").assertDoesNotExist()
+        compose.onNodeWithTag("row-drop-target").assertDoesNotExist()
+        compose.onNodeWithContentDescription("拖动快捷行 1").assertExists()
+        compose.onNodeWithText("保存").performClick()
+        compose.runOnIdle{assertEquals(if(rollback)initial.layout.rows else initial.layout.rows.reversed(),saved.layout.rows)}
+    }
+    @Test fun rowHandleImmediatelyCollapsesReordersAndExpands()=rowDrag(false)
+    @Test fun canceledRowDragRestoresTheDraftOrderAndExpansion()=rowDrag(true)
+    @Test fun downActionUsesTheSameDraftOrderingAsUp() {
+        val initial=WorkspaceSettingsValue(layout=KeyLayout(rows=listOf(listOf("esc"),listOf("tab"))))
+        var saved=initial
+        compose.setContent{MaterialTheme{WorkspaceSettings(initial,{saved=it},{})}}
+        compose.onNode(hasTestTag("settings-row-0")).performScrollTo()
+        compose.onNode(hasText("下移") and hasAnyAncestor(hasTestTag("settings-row-0"))).performClick()
+        compose.onNodeWithText("保存").performClick()
+        compose.runOnIdle{assertEquals(initial.layout.rows.reversed(),saved.layout.rows)}
+    }
+    @Test fun resetRepeatRateIsDraftOnlyUntilSaved() {
+        val initial=WorkspaceSettingsValue(repeatHz=25)
+        var applied=initial
+        var visible by mutableStateOf(true)
+        compose.setContent{MaterialTheme{if(visible)WorkspaceSettings(applied,{applied=it;visible=false},{visible=false})}}
+        fun reset(){
+            compose.onNode(hasText("恢复频率")).performScrollTo()
+            compose.onNodeWithText("恢复频率").performClick()
+        }
+        reset()
+        compose.runOnIdle{assertEquals(25,applied.repeatHz)}
+        compose.onNodeWithText("取消").performClick()
+        compose.runOnIdle{assertEquals(initial,applied);visible=true}
+        reset()
+        compose.onNodeWithText("保存").performClick()
+        compose.runOnIdle{assertEquals(DEFAULT_REPEAT_HZ,applied.repeatHz)}
+    }
+    @Test fun fullRowCardRetainsUpActionAndPreviewRemainsInteractive() {
+        val initial=WorkspaceSettingsValue(layout=KeyLayout(rows=listOf(listOf("esc"),listOf("ctrl","tab"))))
+        var saved=initial
+        compose.setContent{MaterialTheme{WorkspaceSettings(initial,{saved=it},{})}}
+        compose.onNode(hasTestTag("shortcut-preview")).performScrollTo()
+        compose.onNode(hasContentDescription("Ctrl") and hasAnyAncestor(hasTestTag("shortcut-preview"))).performClick()
+            .assert(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.StateDescription,"单次"))
+        compose.runOnIdle{assertEquals(initial,saved)}
+        compose.onNode(hasTestTag("settings-row-1")).performScrollTo()
+        compose.onNode(hasText("上移") and hasAnyAncestor(hasTestTag("settings-row-1"))).performClick()
+        compose.onNodeWithText("保存").assertHeightIsAtLeast(48.dp).performClick()
+        compose.runOnIdle{assertEquals(listOf("ctrl","tab"),saved.layout.rows[0])}
+    }
+    @Test fun cancelDiscardsThemeFontAndRepeatEditsWhileSaveCommitsTogether() {
+        val initial=WorkspaceSettingsValue()
+        var applied=initial
+        var visible by mutableStateOf(true)
+        compose.setContent{MaterialTheme{if(visible)WorkspaceSettings(applied,{applied=it;visible=false},{visible=false})}}
+        fun edit() {
+            compose.onNodeWithText("浅色").performClick()
+            compose.onNodeWithTag("font-slider").performTouchInput{click(Offset(width*.9f,height/2f))}
+            compose.onNode(hasTestTag("repeat-slider")).performScrollTo()
+            compose.onNodeWithTag("repeat-slider").performTouchInput{click(Offset(width*.9f,height/2f))}
+        }
+        edit()
+        compose.onNodeWithText("取消").performClick()
+        compose.runOnIdle{assertEquals(initial,applied);visible=true}
+        edit()
+        compose.onNodeWithText("保存").performClick()
+        compose.runOnIdle{assertEquals("light",applied.theme);assertTrue(applied.font>12f);assertTrue(applied.repeatHz>10)}
+    }
+    @Test fun replaceUsesGridAndKeepsTheEntryPosition() {
+        val initial=WorkspaceSettingsValue(layout=KeyLayout(rows=listOf(listOf("esc","tab"))))
+        var saved=initial
+        compose.setContent{MaterialTheme{WorkspaceSettings(initial,{saved=it},{})}}
+        compose.onNode(hasText("第 1 行")).performScrollTo()
+        compose.onAllNodesWithText("编辑")[0].performClick()
+        compose.onNodeWithText("更换按键").performClick()
+        compose.onNodeWithTag("key-picker").performScrollToNode(hasText("F12"))
+        compose.onNodeWithText("F12").performClick()
+        compose.onNodeWithText("保存").performClick()
+        compose.runOnIdle{assertEquals(listOf("f12","tab"),saved.layout.rows.single())}
+    }
+    @Test fun handleDragDoesNotRequireLongPress() {
+        val initial=WorkspaceSettingsValue(layout=KeyLayout(rows=listOf(listOf("esc","tab","enter"))))
+        var saved=initial
+        compose.setContent{MaterialTheme{WorkspaceSettings(initial,{saved=it},{})}}
+        compose.onNode(hasText("第 1 行")).performScrollTo()
+        val first=compose.onNodeWithContentDescription("拖动按键 Esc")
+        val second=compose.onNodeWithContentDescription("拖动按键 Tab")
+        val dy=second.fetchSemanticsNode().boundsInRoot.center.y-first.fetchSemanticsNode().boundsInRoot.center.y
+        first.performTouchInput{down(center);moveBy(Offset(0f,dy+5f),16);up()}
+        compose.onNodeWithText("保存").performClick()
+        compose.runOnIdle{assertEquals(listOf("tab","esc","enter"),saved.layout.rows.single())}
+    }
+}

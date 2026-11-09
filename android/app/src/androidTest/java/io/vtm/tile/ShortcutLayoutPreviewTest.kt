@@ -1,0 +1,91 @@
+package io.vtm.tile
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+
+/** Layout-only tests; these never create a workspace or terminal process. */
+class ShortcutLayoutPreviewTest {
+    @get:Rule val compose=createComposeRule()
+    private fun bounds(tag:String)=compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+    private fun key(tag:String,label:String)=compose.onNode(hasContentDescription(label) and hasAnyAncestor(hasTestTag(tag)))
+    private fun assertScaled(real:Rect,preview:Rect,scale:Float,realOrigin:Rect,previewOrigin:Rect) {
+        assertEquals((real.left-realOrigin.left)*scale,preview.left-previewOrigin.left,2f)
+        assertEquals((real.top-realOrigin.top)*scale,preview.top-previewOrigin.top,2f)
+        assertEquals(real.width*scale,preview.width,2f)
+        assertEquals(real.height*scale,preview.height,2f)
+    }
+
+    @Test fun wrappingMatchesRealWidthAcrossWindowAndFontChanges() {
+        var target by mutableStateOf(320.dp)
+        var fontScale by mutableFloatStateOf(1f)
+        val layout=KeyLayout()
+        compose.setContent {
+            val density=LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density,fontScale)) {
+                MaterialTheme {Column {
+                    Box(Modifier.width(target).testTag("real")){ShortcutBar(layout,Modifiers(),{})}
+                    Box(Modifier.width(200.dp).testTag("preview")){ShortcutLayoutPreview(layout,10,target)}
+                }}
+            }
+        }
+        for(size in listOf(320,280,300))for(font in listOf(1f,1.8f)) {
+            compose.runOnIdle{target=size.dp;fontScale=font}
+            val real=bounds("real");val preview=bounds("preview");val scale=preview.width/real.width
+            assertEquals(real.height*scale,preview.height,2f)
+            layout.rows.flatten().forEach { id->
+                val label=ShortcutKeys.byId.getValue(id).accessibleLabel
+                assertScaled(key("real",label).fetchSemanticsNode().boundsInRoot,key("preview",label).fetchSemanticsNode().boundsInRoot,scale,real,preview)
+            }
+        }
+    }
+
+    @Test fun scaledTouchHitsTheCorrectModifierAndKeyboardPalette() {
+        compose.setContent {MaterialTheme {
+            Box(Modifier.width(200.dp)){ShortcutLayoutPreview(KeyLayout(),10,320.dp,Modifier.testTag("preview"))}
+        }}
+        key("preview","Ctrl").performTouchInput{click()}
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription,"单次"))
+        key("preview","Alt").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription,"未选中"))
+        key("preview","键盘").performTouchInput{longClick()}
+        compose.onNodeWithTag("shortcut-palette").assertIsDisplayed()
+    }
+
+    @Test fun horizontalScrollKeepsTheScaledViewportAndOtherRowFixed() {
+        compose.setContent {MaterialTheme {
+            Box(Modifier.width(200.dp).testTag("preview")){ShortcutLayoutPreview(KeyLayout(scroll=true),10,280.dp)}
+        }}
+        val before=bounds("preview")
+        val ctrl=key("preview","Ctrl").fetchSemanticsNode().boundsInRoot
+        val esc=key("preview","Esc").getUnclippedBoundsInRoot()
+        compose.onNodeWithTag("shortcut-row-0").performTouchInput{swipeLeft()}
+        assertEquals(before,bounds("preview"))
+        assertEquals(ctrl,key("preview","Ctrl").fetchSemanticsNode().boundsInRoot)
+        assertTrue(key("preview","Esc").getUnclippedBoundsInRoot().left<esc.left)
+        key("preview","PgUp").assertIsDisplayed()
+    }
+
+    @Test fun smallerTargetIsNotEnlargedAndNullWidthKeepsExistingLayout() {
+        var width by mutableStateOf<androidx.compose.ui.unit.Dp?>(160.dp)
+        compose.setContent {MaterialTheme {
+            Box(Modifier.width(200.dp).testTag("preview")){ShortcutLayoutPreview(KeyLayout(),10,width)}
+        }}
+        // At 160dp the first row wraps into two unscaled 40dp lines.
+        val heightAt160=bounds("preview").height
+        assertEquals(key("preview","Esc").fetchSemanticsNode().boundsInRoot.height*4+with(compose.density){1.dp.toPx()},heightAt160,2f)
+        compose.runOnIdle{width=null}
+        assertEquals(bounds("preview").width,key("preview","Esc").fetchSemanticsNode().boundsInRoot.width*5,2f)
+    }
+}

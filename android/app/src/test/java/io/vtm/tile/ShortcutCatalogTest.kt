@@ -1,0 +1,43 @@
+package io.vtm.tile
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class ShortcutCatalogTest {
+    @Test fun catalogueFollowsUsRowsWithPairedBracketsAndActionsLast() {
+        val expected=listOf("Esc")+(1..12).map{"F$it"}+
+            "`~!@#\$%^&*()-_=+".map{it.toString()}+listOf("⌫","Tab")+
+            "[]{}\\|;:'\"".map{it.toString()}+listOf("Enter","Shift")+
+            ",.<>/?".map{it.toString()}+listOf("Ctrl","Alt","␠","Home","PgUp","⌦","End","PgDn","↑","←","↓","→","断开","粘贴","键盘")
+        assertEquals(64,ShortcutKeys.all.size)
+        assertEquals(expected,ShortcutKeys.all.map{it.label})
+        for(pair in listOf("()","[]","{}","<>")) {
+            val first=ShortcutKeys.all.indexOfFirst{it.text==pair[0].toString()}
+            assertEquals(pair[1].toString(),ShortcutKeys.all[first+1].text)
+        }
+        assertEquals(listOf("disconnect","paste","keyboard"),ShortcutKeys.all.takeLast(3).map{it.id})
+    }
+    @Test fun everyAsciiPunctuationCharacterHasOneTextKeyAndSpaceIsUnambiguous() {
+        val expected=(33..126).map{it.toChar()}.filter{!it.isLetterOrDigit()}.toSet()
+        val punctuation=ShortcutKeys.all.filter{it.isTextInput && it.text.length==1 && it.text[0] in expected}
+        assertEquals(32,expected.size)
+        assertEquals(expected,punctuation.map{it.text.single()}.toSet())
+        assertEquals(32,punctuation.size)
+        val space=ShortcutKeys.byId.getValue("space")
+        assertEquals(" ",space.text);assertEquals("空格",space.accessibleLabel);assertTrue(space.isTextInput)
+        assertEquals(ShortcutKeys.all.size,ShortcutKeys.all.map{it.id}.toSet().size)
+    }
+    @Test fun existingIdsAndLayoutsRemainCompatible() {
+        for((id,text) in listOf("slash" to "/","minus" to "-","pipe" to "|"))assertEquals(text,ShortcutKeys.byId.getValue(id).text)
+        val layout=KeyLayout(rows=listOf(listOf("keyboard","paste","disconnect","slash","minus","pipe")))
+        assertEquals(layout,KeyLayout.decode(layout.encode()))
+        assertEquals("键盘",ShortcutKeys.byId.getValue("keyboard").accessibleLabel)
+        assertEquals("粘贴",ShortcutKeys.byId.getValue("paste").accessibleLabel)
+        assertEquals("断开",ShortcutKeys.byId.getValue("disconnect").accessibleLabel)
+    }
+    @Test fun resetRateUsesTheSameDefaultAsNewSettings() {
+        val draft=WorkspaceSettingsValue(repeatHz=27)
+        assertEquals(WorkspaceSettingsValue().repeatHz,draft.copy(repeatHz=DEFAULT_REPEAT_HZ).repeatHz)
+        assertEquals(27,draft.repeatHz)
+    }
+}
