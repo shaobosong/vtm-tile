@@ -4,3 +4,6 @@
 /build*/
 /vcpkg
 /test/__pycache__
+/termux/deps/
+/termux/build/
+/termux/dist/

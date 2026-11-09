@@ -1,0 +1,13 @@
+This executable includes the repository's existing third-party components:
+
+vtm: MIT (LICENSE-vtm.txt).
+Lua 5.4.8: MIT (LICENSE-lua.txt).
+PuTTY: MIT (COPYING); FileZilla modifications: LICENSE-filezilla.txt.
+Nettle AES-GCM subset: LGPLv3+ or GPLv2+ (COPYING.LESSERv3, COPYINGv2,
+COPYINGv3); consult the individual source headers in external/filezilla/nettle.
+LLVM libc++/libc++abi and NDK runtime: see LICENSE-ndk-toolchain.txt.
+
+Lua source: https://github.com/lua/lua (v5.4.8).
+Android dependency commits and patches are recorded in android/dependencies.json
+and android/patches. Prepared sources are in android/build/third-party;
+objects/static archives are retained in termux/build.

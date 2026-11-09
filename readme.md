@@ -58,6 +58,9 @@ vtm --run gems
 
 ## Supported platforms
 
+Termux native arm64 ELF builds are managed in [`termux/`](termux/README.md),
+including local workspaces and the SFTP backend (Android 9+).
+
 - Windows
   - Windows 8.1 and later (including Windows Server Core and Windows PE)
 - [Unix-like](https://en.wikipedia.org/wiki/Unix-like)

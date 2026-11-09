@@ -2089,6 +2089,9 @@ namespace netxs::os
         {
             #if defined(_WIN32)
                 auto value = os::env::get("PROGRAMDATA");
+            #elif defined(VTM_TERMUX)
+                auto prefix = os::env::get("PREFIX");
+                auto value = (prefix.empty() ? text{ "/data/data/com.termux/files/usr" } : prefix) + "/etc/";
             #else
                 auto value = "/etc/";
             #endif
