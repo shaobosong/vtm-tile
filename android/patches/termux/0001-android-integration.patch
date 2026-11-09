@@ -1,0 +1,3166 @@
+diff --git a/terminal-emulator/build.gradle b/terminal-emulator/build.gradle
+--- a/terminal-emulator/build.gradle
++++ b/terminal-emulator/build.gradle
+@@ -1,74 +1,9 @@
+-apply plugin: 'com.android.library'
+-apply plugin: 'maven-publish'
+-
++plugins { id 'com.android.library' }
+ android {
+-    compileSdkVersion project.properties.compileSdkVersion.toInteger()
+-    ndkVersion = System.getenv("JITPACK_NDK_VERSION") ?: project.properties.ndkVersion
+-
+-    defaultConfig {
+-        minSdkVersion project.properties.minSdkVersion.toInteger()
+-        targetSdkVersion project.properties.targetSdkVersion.toInteger()
+-
+-        externalNativeBuild {
+-            ndkBuild {
+-                cFlags "-std=c11", "-Wall", "-Wextra", "-Werror", "-Os", "-fno-stack-protector", "-Wl,--gc-sections"
+-            }
+-        }
+-
+-        ndk {
+-            abiFilters 'x86', 'x86_64', 'armeabi-v7a', 'arm64-v8a'
+-        }
+-    }
+-
+-    buildTypes {
+-        release {
+-            minifyEnabled false
+-            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+-        }
+-    }
+-
+-    externalNativeBuild {
+-        ndkBuild {
+-            path "src/main/jni/Android.mk"
+-        }
+-    }
+-
+-    compileOptions {
+-        sourceCompatibility JavaVersion.VERSION_1_8
+-        targetCompatibility JavaVersion.VERSION_1_8
+-    }
+-
+-    testOptions {
+-        unitTests.returnDefaultValues = true
+-    }
++    namespace 'com.termux.terminal'
++    compileSdk 36
++    defaultConfig { minSdk 28 }
++    compileOptions { sourceCompatibility JavaVersion.VERSION_1_8; targetCompatibility JavaVersion.VERSION_1_8 }
++    testOptions { unitTests.returnDefaultValues = true }
+ }
+-
+-tasks.withType(Test) {
+-    testLogging {
+-        events "started", "passed", "skipped", "failed"
+-    }
+-}
+-
+-dependencies {
+-    testImplementation 'junit:junit:4.13.2'
+-}
+-
+-task sourceJar(type: Jar) {
+-    from android.sourceSets.main.java.srcDirs
+-    classifier "sources"
+-}
+-
+-afterEvaluate {
+-    publishing {
+-        publications {
+-            // Creates a Maven publication called "release".
+-            release(MavenPublication) {
+-                from components.release
+-                groupId = 'com.termux'
+-                artifactId = 'terminal-emulator'
+-                version = '0.118.0'
+-                artifact(sourceJar)
+-            }
+-        }
+-    }
+-}
++dependencies { testImplementation 'junit:junit:4.13.2' }
+\ No newline at end of file
+diff --git a/terminal-emulator/src/main/AndroidManifest.xml b/terminal-emulator/src/main/AndroidManifest.xml
+--- a/terminal-emulator/src/main/AndroidManifest.xml
++++ b/terminal-emulator/src/main/AndroidManifest.xml
+@@ -1,2 +1 @@
+-<manifest package="com.termux.terminal">
+-</manifest>
++<manifest />
+\ No newline at end of file
+diff --git a/terminal-emulator/src/main/java/com/termux/terminal/TerminalEmulator.java b/terminal-emulator/src/main/java/com/termux/terminal/TerminalEmulator.java
+--- a/terminal-emulator/src/main/java/com/termux/terminal/TerminalEmulator.java
++++ b/terminal-emulator/src/main/java/com/termux/terminal/TerminalEmulator.java
+@@ -481,6 +481,26 @@
+     /** If mouse events are being sent as escape codes to the terminal. */
+     public boolean isMouseTrackingActive() {
+         return isDecsetInternalBitSet(DECSET_BIT_MOUSE_TRACKING_PRESS_RELEASE) || isDecsetInternalBitSet(DECSET_BIT_MOUSE_TRACKING_BUTTON_EVENT);
++    }
++
++    public boolean isMouseDragTrackingActive() {
++        return isDecsetInternalBitSet(DECSET_BIT_MOUSE_TRACKING_BUTTON_EVENT);
++    }
++
++    /** One-based screen coordinates; unlike sendMouseEvent, never silently clips. */
++    public boolean canSendMouseDrag(int x1, int y1, int x2, int y2) {
++        int maxX = isDecsetInternalBitSet(DECSET_BIT_MOUSE_PROTOCOL_SGR) ? mColumns : Math.min(mColumns, 223);
++        int maxY = isDecsetInternalBitSet(DECSET_BIT_MOUSE_PROTOCOL_SGR) ? mRows : Math.min(mRows, 223);
++        return isMouseDragTrackingActive() && x1 >= 1 && x1 <= maxX && x2 >= 1 && x2 <= maxX
++            && y1 >= 1 && y1 <= maxY && y2 >= 1 && y2 <= maxY && (x1 != x2 || y1 != y2);
++    }
++
++    public boolean sendMouseDrag(int x1, int y1, int x2, int y2) {
++        if (!canSendMouseDrag(x1,y1,x2,y2)) return false;
++        sendMouseEvent(MOUSE_LEFT_BUTTON,x1,y1,true);
++        sendMouseEvent(MOUSE_LEFT_BUTTON_MOVED,x2,y2,true);
++        sendMouseEvent(MOUSE_LEFT_BUTTON,x2,y2,false);
++        return true;
+     }
+ 
+     private void setDefaultTabStops() {
+diff --git a/terminal-emulator/src/main/java/com/termux/terminal/TerminalSession.java b/terminal-emulator/src/main/java/com/termux/terminal/TerminalSession.java
+--- a/terminal-emulator/src/main/java/com/termux/terminal/TerminalSession.java
++++ b/terminal-emulator/src/main/java/com/termux/terminal/TerminalSession.java
+@@ -29,6 +29,10 @@
+  * NOTE: The terminal session may outlive the EmulatorView, so be careful with callbacks!
+  */
+ public final class TerminalSession extends TerminalOutput {
++    private boolean mExitMessageEnabled = true;
++
++    /** Hosts with their own exit UI can suppress the default terminal prompt. */
++    public void setExitMessageEnabled(boolean enabled) { mExitMessageEnabled = enabled; }
+ 
+     private static final int MSG_NEW_INPUT = 1;
+     private static final int MSG_PROCESS_EXITED = 4;
+@@ -104,7 +108,7 @@
+         if (mEmulator == null) {
+             initializeEmulator(columns, rows, cellWidthPixels, cellHeightPixels);
+         } else {
+-            JNI.setPtyWindowSize(mTerminalFileDescriptor, rows, columns, cellWidthPixels, cellHeightPixels);
++            if (mShellPid > 0) JNI.setPtyWindowSize(mTerminalFileDescriptor, rows, columns, cellWidthPixels, cellHeightPixels);
+             mEmulator.resize(columns, rows, cellWidthPixels, cellHeightPixels);
+         }
+     }
+@@ -121,6 +125,7 @@
+      * @param rows    The number of rows in the terminal window.
+      */
+     public void initializeEmulator(int columns, int rows, int cellWidthPixels, int cellHeightPixels) {
++        if (mShellPid == -1) return; // Cancelled before the first layout: never spawn later.
+         mEmulator = new TerminalEmulator(this, columns, rows, cellWidthPixels, cellHeightPixels, mTranscriptRows, mClient);
+ 
+         int[] processId = new int[1];
+@@ -231,6 +236,15 @@
+     }
+ 
+     /** Finish this terminal session by sending SIGKILL to the shell. */
++    /** Stop the APK supervisor gracefully so it can reap its own descendants. */
++    public synchronized void requestStop() {
++        if (mShellPid == 0) mShellPid = -1;
++        if (mShellPid > 0) {
++            try { Os.kill(mShellPid, OsConstants.SIGTERM); }
++            catch (ErrnoException ignored) { }
++        }
++    }
++
+     public void finishIfRunning() {
+         if (isRunning()) {
+             try {
+@@ -360,7 +374,7 @@
+                 exitDescription += " - press Enter]";
+ 
+                 byte[] bytesToWrite = exitDescription.getBytes(StandardCharsets.UTF_8);
+-                mEmulator.append(bytesToWrite, bytesToWrite.length);
++                if (mExitMessageEnabled) mEmulator.append(bytesToWrite, bytesToWrite.length);
+                 notifyScreenUpdate();
+ 
+                 mClient.onSessionFinished(TerminalSession.this);
+diff --git a/terminal-emulator/src/test/java/com/termux/terminal/MouseDragTest.java b/terminal-emulator/src/test/java/com/termux/terminal/MouseDragTest.java
+new file mode 100644
+--- /dev/null
++++ b/terminal-emulator/src/test/java/com/termux/terminal/MouseDragTest.java
+@@ -0,0 +1,27 @@
++package com.termux.terminal;
++
++public class MouseDragTest extends TerminalTestCase {
++    public void testSgrCompleteDragAndNoPartialInvalidOutput() {
++        withTerminalSized(80,24).enterString("\033[?1002h\033[?1006h");
++        assertTrue(mTerminal.sendMouseDrag(2,3,8,5));
++        assertEquals("\033[<0;2;3M\033[<32;8;5M\033[<0;8;5m",mOutput.getOutputAndClear());
++        for (int[] p : new int[][]{{0,1,2,1},{1,0,2,1},{1,1,81,1},{1,1,2,25},{2,3,2,3}}) {
++            assertFalse(mTerminal.sendMouseDrag(p[0],p[1],p[2],p[3]));
++            assertEquals("",mOutput.getOutputAndClear());
++        }
++        enterString("\033[?1002l\033[?1000h");
++        assertFalse(mTerminal.sendMouseDrag(2,3,8,5));
++        assertEquals("",mOutput.getOutputAndClear());
++    }
++    public void testLegacyLimitsAndScreenEdges() {
++        withTerminalSized(300,250).enterString("\033[?1002h");
++        assertFalse(mTerminal.sendMouseDrag(1,1,224,1));
++        assertFalse(mTerminal.sendMouseDrag(1,1,2,224));
++        assertEquals("",mOutput.getOutputAndClear());
++        assertTrue(mTerminal.sendMouseDrag(1,1,2,2));
++        assertEquals("\033[M !!\033[M@\"\"\033[M#\"\"",mOutput.getOutputAndClear());
++        enterString("\033[?1006h");
++        assertTrue(mTerminal.sendMouseDrag(1,1,300,250));
++        assertEquals("\033[<0;1;1M\033[<32;300;250M\033[<0;300;250m",mOutput.getOutputAndClear());
++    }
++}
+diff --git a/terminal-emulator/src/test/java/com/termux/terminal/TerminalSessionLifecycleTest.java b/terminal-emulator/src/test/java/com/termux/terminal/TerminalSessionLifecycleTest.java
+new file mode 100644
+--- /dev/null
++++ b/terminal-emulator/src/test/java/com/termux/terminal/TerminalSessionLifecycleTest.java
+@@ -0,0 +1,19 @@
++package com.termux.terminal;
++
++import org.junit.Test;
++import static org.junit.Assert.*;
++
++/** Pre-layout cancellation only: never calls JNI or launches a subprocess. */
++public class TerminalSessionLifecycleTest {
++    @Test public void cancelledBeforeLayoutNeverStartsLater() {
++        TerminalSession session = new TerminalSession("/nonexistent/cancelled-fixture", "/",
++            new String[]{"cancelled-fixture"}, new String[0], 100, null);
++        assertEquals(0, session.getPid());
++        session.requestStop();
++        session.requestStop();
++        session.updateSize(80, 24, 8, 16);
++        assertFalse(session.isRunning());
++        assertEquals(-1, session.getPid());
++        assertNull(session.getEmulator());
++    }
++}
+diff --git a/terminal-view/build.gradle b/terminal-view/build.gradle
+--- a/terminal-view/build.gradle
++++ b/terminal-view/build.gradle
+@@ -1,53 +1,8 @@
+-apply plugin: 'com.android.library'
+-apply plugin: 'maven-publish'
+-
++plugins { id 'com.android.library' }
+ android {
+-    compileSdkVersion project.properties.compileSdkVersion.toInteger()
+-
+-    dependencies {
+-        implementation "androidx.annotation:annotation:1.3.0"
+-        api project(":terminal-emulator")
+-    }
+-
+-    defaultConfig {
+-        minSdkVersion project.properties.minSdkVersion.toInteger()
+-        targetSdkVersion project.properties.targetSdkVersion.toInteger()
+-        testInstrumentationRunner "android.support.test.runner.AndroidJUnitRunner"
+-    }
+-
+-    buildTypes {
+-        release {
+-            minifyEnabled false
+-            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+-        }
+-    }
+-
+-    compileOptions {
+-        sourceCompatibility JavaVersion.VERSION_1_8
+-        targetCompatibility JavaVersion.VERSION_1_8
+-    }
++    namespace 'com.termux.view'
++    compileSdk 36
++    defaultConfig { minSdk 28 }
++    compileOptions { sourceCompatibility JavaVersion.VERSION_1_8; targetCompatibility JavaVersion.VERSION_1_8 }
+ }
+-
+-dependencies {
+-    testImplementation 'junit:junit:4.13.2'
+-}
+-
+-task sourceJar(type: Jar) {
+-    from android.sourceSets.main.java.srcDirs
+-    classifier "sources"
+-}
+-
+-afterEvaluate {
+-    publishing {
+-        publications {
+-            // Creates a Maven publication called "release".
+-            release(MavenPublication) {
+-                from components.release
+-                groupId = 'com.termux'
+-                artifactId = 'terminal-view'
+-                version = '0.118.0'
+-                artifact(sourceJar)
+-            }
+-        }
+-    }
+-}
++dependencies { api project(':terminal-emulator'); implementation 'androidx.annotation:annotation:1.9.1' }
+\ No newline at end of file
+diff --git a/terminal-view/src/main/AndroidManifest.xml b/terminal-view/src/main/AndroidManifest.xml
+--- a/terminal-view/src/main/AndroidManifest.xml
++++ b/terminal-view/src/main/AndroidManifest.xml
+@@ -1,2 +1 @@
+-<manifest package="com.termux.view">
+-</manifest>
++<manifest />
+\ No newline at end of file
+diff --git a/terminal-view/src/main/java/com/termux/view/BuiltinGlyphData.java b/terminal-view/src/main/java/com/termux/view/BuiltinGlyphData.java
+new file mode 100644
+--- /dev/null
++++ b/terminal-view/src/main/java/com/termux/view/BuiltinGlyphData.java
+@@ -0,0 +1,2009 @@
++// Copyright (c) Microsoft Corporation. Licensed under the MIT license.
++// Adapted from Windows Terminal cbc857bdf7749981890c5b561ee44ea31948bfb1,
++// src/renderer/atlas/BuiltinGlyphs.cpp. See notices/licenses/LICENSE.windows-terminal.txt.
++package com.termux.view;
++
++/** Declarative cell geometry; fractions are independent of font glyph metrics. */
++final class BuiltinGlyphData {
++    enum Shape { Filled025, Filled050, Filled075, Filled100, Invert050, LightLine, HeavyLine, EmptyRect, RoundRect, FilledEllipsis, EmptyEllipsis, ClosedFilledPath, OpenLinePath }
++    enum Pos {
++        PMin(-0.5f, 0.0f),
++        PMax(1.5f, 0.0f),
++        P0_1(0.0f, 0.0f),
++        P0_1_Add_0_5(0.0f, 0.5f),
++        P1_1(1.0f, 0.0f),
++        P1_1_Sub_0_5(1.0f, -0.5f),
++        P1_2(1.0f / 2.0f, 0.0f),
++        P1_2_Sub_0_5(1.0f / 2.0f, -0.5f),
++        P1_2_Add_0_5(1.0f / 2.0f, 0.5f),
++        P1_2_Sub_1(1.0f / 2.0f, -1.0f),
++        P1_2_Add_1(1.0f / 2.0f, 1.0f),
++        P1_4(1.0f / 4.0f, 0.0f),
++        P3_4(3.0f / 4.0f, 0.0f),
++        P2_6(2.0f / 6.0f, 0.0f),
++        P3_6(3.0f / 6.0f, 0.0f),
++        P5_6(5.0f / 6.0f, 0.0f),
++        P1_8(1.0f / 8.0f, 0.0f),
++        P3_8(3.0f / 8.0f, 0.0f),
++        P5_8(5.0f / 8.0f, 0.0f),
++        P7_8(7.0f / 8.0f, 0.0f),
++        P2_9(2.0f / 9.0f, 0.0f),
++        P3_9(3.0f / 9.0f, 0.0f),
++        P5_9(5.0f / 9.0f, 0.0f),
++        P6_9(6.0f / 9.0f, 0.0f),
++        P8_9(8.0f / 9.0f, 0.0f),
++        P2_12(2.0f / 12.0f, 0.0f),
++        P3_12(3.0f / 12.0f, 0.0f),
++        P5_12(5.0f / 12.0f, 0.0f),
++        P6_12(6.0f / 12.0f, 0.0f),
++        P8_12(8.0f / 12.0f, 0.0f),
++        P9_12(9.0f / 12.0f, 0.0f),
++        P11_12(11.0f / 12.0f, 0.0f);
++        final float fraction, lineOffset;
++        Pos(float fraction, float lineOffset) { this.fraction=fraction; this.lineOffset=lineOffset; }
++        float resolve(float size, float lineWidth) { return fraction*size + lineOffset*lineWidth; }
++    }
++    static final class Instruction {
++        final Shape shape;
++        final Pos x1,y1,x2,y2;
++        Instruction(Shape shape, Pos x1, Pos y1, Pos x2, Pos y2) {
++            this.shape=shape; this.x1=x1; this.y1=y1; this.x2=x2; this.y2=y2;
++        }
++    }
++    private static final java.util.Map<Integer,Instruction[]> GLYPHS;
++    static {
++        java.util.Map<Integer,Instruction[]> map=new java.util.HashMap<>();
++        loadBoxDrawing(map); loadPowerline(map); loadLegacyComputing(map);
++        GLYPHS=java.util.Collections.unmodifiableMap(map);
++    }
++    static Instruction[] get(int codePoint) { return GLYPHS.get(codePoint); }
++    static boolean supports(int codePoint) { return GLYPHS.containsKey(codePoint); }
++    private static void loadBoxDrawing(java.util.Map<Integer, Instruction[]> map) {
++        // U+2500 ─ BOX DRAWINGS LIGHT HORIZONTAL
++        map.put(0x2500,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_2, Pos.P1_1, Pos.P1_2)
++        });
++        // U+2501 ━ BOX DRAWINGS HEAVY HORIZONTAL
++        map.put(0x2501,
++            new Instruction[]{
++            new Instruction(Shape.HeavyLine, Pos.P0_1, Pos.P1_2, Pos.P1_1, Pos.P1_2)
++        });
++        // U+2502 │ BOX DRAWINGS LIGHT VERTICAL
++        map.put(0x2502,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_1)
++        });
++        // U+2503 ┃ BOX DRAWINGS HEAVY VERTICAL
++        map.put(0x2503,
++            new Instruction[]{
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_1)
++        });
++        // U+2504 ┄ BOX DRAWINGS LIGHT TRIPLE DASH HORIZONTAL
++        map.put(0x2504,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_2, Pos.P2_9, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P3_9, Pos.P1_2, Pos.P5_9, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P6_9, Pos.P1_2, Pos.P8_9, Pos.P1_2)
++        });
++        // U+2505 ┅ BOX DRAWINGS HEAVY TRIPLE DASH HORIZONTAL
++        map.put(0x2505,
++            new Instruction[]{
++            new Instruction(Shape.HeavyLine, Pos.P0_1, Pos.P1_2, Pos.P2_9, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P3_9, Pos.P1_2, Pos.P5_9, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P6_9, Pos.P1_2, Pos.P8_9, Pos.P1_2)
++        });
++        // U+2506 ┆ BOX DRAWINGS LIGHT TRIPLE DASH VERTICAL
++        map.put(0x2506,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P2_9),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P3_9, Pos.P1_2, Pos.P5_9),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P6_9, Pos.P1_2, Pos.P8_9)
++        });
++        // U+2507 ┇ BOX DRAWINGS HEAVY TRIPLE DASH VERTICAL
++        map.put(0x2507,
++            new Instruction[]{
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P2_9),
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P3_9, Pos.P1_2, Pos.P5_9),
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P6_9, Pos.P1_2, Pos.P8_9)
++        });
++        // U+2508 ┈ BOX DRAWINGS LIGHT QUADRUPLE DASH HORIZONTAL
++        map.put(0x2508,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_2, Pos.P2_12, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P3_12, Pos.P1_2, Pos.P5_12, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P6_12, Pos.P1_2, Pos.P8_12, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P9_12, Pos.P1_2, Pos.P11_12, Pos.P1_2)
++        });
++        // U+2509 ┉ BOX DRAWINGS HEAVY QUADRUPLE DASH HORIZONTAL
++        map.put(0x2509,
++            new Instruction[]{
++            new Instruction(Shape.HeavyLine, Pos.P0_1, Pos.P1_2, Pos.P2_12, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P3_12, Pos.P1_2, Pos.P5_12, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P6_12, Pos.P1_2, Pos.P8_12, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P9_12, Pos.P1_2, Pos.P11_12, Pos.P1_2)
++        });
++        // U+250A ┊ BOX DRAWINGS LIGHT QUADRUPLE DASH VERTICAL
++        map.put(0x250A,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P2_12),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P3_12, Pos.P1_2, Pos.P5_12),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P6_12, Pos.P1_2, Pos.P8_12),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P9_12, Pos.P1_2, Pos.P11_12)
++        });
++        // U+250B ┋ BOX DRAWINGS HEAVY QUADRUPLE DASH VERTICAL
++        map.put(0x250B,
++            new Instruction[]{
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P2_12),
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P3_12, Pos.P1_2, Pos.P5_12),
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P6_12, Pos.P1_2, Pos.P8_12),
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P9_12, Pos.P1_2, Pos.P11_12)
++        });
++        // U+250C ┌ BOX DRAWINGS LIGHT DOWN AND RIGHT
++        map.put(0x250C,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P1_2_Sub_0_5, Pos.P1_2, Pos.P1_1, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P1_2, Pos.P1_2, Pos.P1_1)
++        });
++        // U+250D ┍ BOX DRAWINGS DOWN LIGHT AND RIGHT HEAVY
++        map.put(0x250D,
++            new Instruction[]{
++            new Instruction(Shape.HeavyLine, Pos.P1_2_Sub_0_5, Pos.P1_2, Pos.P1_1, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P1_2, Pos.P1_2, Pos.P1_1)
++        });
++        // U+250E ┎ BOX DRAWINGS DOWN HEAVY AND RIGHT LIGHT
++        map.put(0x250E,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P1_2_Sub_1, Pos.P1_2, Pos.P1_1, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P1_2, Pos.P1_2, Pos.P1_1)
++        });
++        // U+250F ┏ BOX DRAWINGS HEAVY DOWN AND RIGHT
++        map.put(0x250F,
++            new Instruction[]{
++            new Instruction(Shape.HeavyLine, Pos.P1_2_Sub_1, Pos.P1_2, Pos.P1_1, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P1_2, Pos.P1_2, Pos.P1_1)
++        });
++        // U+2510 ┐ BOX DRAWINGS LIGHT DOWN AND LEFT
++        map.put(0x2510,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_2, Pos.P1_2_Add_0_5, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P1_2, Pos.P1_2, Pos.P1_1)
++        });
++        // U+2511 ┑ BOX DRAWINGS DOWN LIGHT AND LEFT HEAVY
++        map.put(0x2511,
++            new Instruction[]{
++            new Instruction(Shape.HeavyLine, Pos.P0_1, Pos.P1_2, Pos.P1_2_Add_0_5, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P1_2, Pos.P1_2, Pos.P1_1)
++        });
++        // U+2512 ┒ BOX DRAWINGS DOWN HEAVY AND LEFT LIGHT
++        map.put(0x2512,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_2, Pos.P1_2_Add_1, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P1_2, Pos.P1_2, Pos.P1_1)
++        });
++        // U+2513 ┓ BOX DRAWINGS HEAVY DOWN AND LEFT
++        map.put(0x2513,
++            new Instruction[]{
++            new Instruction(Shape.HeavyLine, Pos.P0_1, Pos.P1_2, Pos.P1_2_Add_1, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P1_2, Pos.P1_2, Pos.P1_1)
++        });
++        // U+2514 └ BOX DRAWINGS LIGHT UP AND RIGHT
++        map.put(0x2514,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P1_2_Sub_0_5, Pos.P1_2, Pos.P1_1, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_2)
++        });
++        // U+2515 ┕ BOX DRAWINGS UP LIGHT AND RIGHT HEAVY
++        map.put(0x2515,
++            new Instruction[]{
++            new Instruction(Shape.HeavyLine, Pos.P1_2_Sub_0_5, Pos.P1_2, Pos.P1_1, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_2)
++        });
++        // U+2516 ┖ BOX DRAWINGS UP HEAVY AND RIGHT LIGHT
++        map.put(0x2516,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P1_2_Sub_1, Pos.P1_2, Pos.P1_1, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_2)
++        });
++        // U+2517 ┗ BOX DRAWINGS HEAVY UP AND RIGHT
++        map.put(0x2517,
++            new Instruction[]{
++            new Instruction(Shape.HeavyLine, Pos.P1_2_Sub_1, Pos.P1_2, Pos.P1_1, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_2)
++        });
++        // U+2518 ┘ BOX DRAWINGS LIGHT UP AND LEFT
++        map.put(0x2518,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_2, Pos.P1_2_Add_0_5, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_2)
++        });
++        // U+2519 ┙ BOX DRAWINGS UP LIGHT AND LEFT HEAVY
++        map.put(0x2519,
++            new Instruction[]{
++            new Instruction(Shape.HeavyLine, Pos.P0_1, Pos.P1_2, Pos.P1_2_Add_0_5, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_2)
++        });
++        // U+251A ┚ BOX DRAWINGS UP HEAVY AND LEFT LIGHT
++        map.put(0x251A,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_2, Pos.P1_2_Add_1, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_2)
++        });
++        // U+251B ┛ BOX DRAWINGS HEAVY UP AND LEFT
++        map.put(0x251B,
++            new Instruction[]{
++            new Instruction(Shape.HeavyLine, Pos.P0_1, Pos.P1_2, Pos.P1_2_Add_1, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_2)
++        });
++        // U+251C ├ BOX DRAWINGS LIGHT VERTICAL AND RIGHT
++        map.put(0x251C,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P1_2, Pos.P1_1, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_1)
++        });
++        // U+251D ┝ BOX DRAWINGS VERTICAL LIGHT AND RIGHT HEAVY
++        map.put(0x251D,
++            new Instruction[]{
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P1_2, Pos.P1_1, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_1)
++        });
++        // U+251E ┞ BOX DRAWINGS UP HEAVY AND RIGHT DOWN LIGHT
++        map.put(0x251E,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P1_2_Sub_1, Pos.P1_2, Pos.P1_1, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P1_2, Pos.P1_2, Pos.P1_1)
++        });
++        // U+251F ┟ BOX DRAWINGS DOWN HEAVY AND RIGHT UP LIGHT
++        map.put(0x251F,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P1_2_Sub_1, Pos.P1_2, Pos.P1_1, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P1_2, Pos.P1_2, Pos.P1_1)
++        });
++        // U+2520 ┠ BOX DRAWINGS VERTICAL HEAVY AND RIGHT LIGHT
++        map.put(0x2520,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P1_2, Pos.P1_1, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_1)
++        });
++        // U+2521 ┡ BOX DRAWINGS DOWN LIGHT AND RIGHT UP HEAVY
++        map.put(0x2521,
++            new Instruction[]{
++            new Instruction(Shape.HeavyLine, Pos.P1_2_Sub_1, Pos.P1_2, Pos.P1_1, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P1_2, Pos.P1_2, Pos.P1_1)
++        });
++        // U+2522 ┢ BOX DRAWINGS UP LIGHT AND RIGHT DOWN HEAVY
++        map.put(0x2522,
++            new Instruction[]{
++            new Instruction(Shape.HeavyLine, Pos.P1_2_Sub_1, Pos.P1_2, Pos.P1_1, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P1_2, Pos.P1_2, Pos.P1_1)
++        });
++        // U+2523 ┣ BOX DRAWINGS HEAVY VERTICAL AND RIGHT
++        map.put(0x2523,
++            new Instruction[]{
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P1_2, Pos.P1_1, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_1)
++        });
++        // U+2524 ┤ BOX DRAWINGS LIGHT VERTICAL AND LEFT
++        map.put(0x2524,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_2, Pos.P1_2, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_1)
++        });
++        // U+2525 ┥ BOX DRAWINGS VERTICAL LIGHT AND LEFT HEAVY
++        map.put(0x2525,
++            new Instruction[]{
++            new Instruction(Shape.HeavyLine, Pos.P0_1, Pos.P1_2, Pos.P1_2, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_1)
++        });
++        // U+2526 ┦ BOX DRAWINGS UP HEAVY AND LEFT DOWN LIGHT
++        map.put(0x2526,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_2, Pos.P1_2_Add_1, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P1_2, Pos.P1_2, Pos.P1_1)
++        });
++        // U+2527 ┧ BOX DRAWINGS DOWN HEAVY AND LEFT UP LIGHT
++        map.put(0x2527,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_2, Pos.P1_2_Add_1, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P1_2, Pos.P1_2, Pos.P1_1)
++        });
++        // U+2528 ┨ BOX DRAWINGS VERTICAL HEAVY AND LEFT LIGHT
++        map.put(0x2528,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_2, Pos.P1_2, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_1)
++        });
++        // U+2529 ┩ BOX DRAWINGS DOWN LIGHT AND LEFT UP HEAVY
++        map.put(0x2529,
++            new Instruction[]{
++            new Instruction(Shape.HeavyLine, Pos.P0_1, Pos.P1_2, Pos.P1_2_Add_1, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P1_2, Pos.P1_2, Pos.P1_1)
++        });
++        // U+252A ┪ BOX DRAWINGS UP LIGHT AND LEFT DOWN HEAVY
++        map.put(0x252A,
++            new Instruction[]{
++            new Instruction(Shape.HeavyLine, Pos.P0_1, Pos.P1_2, Pos.P1_2_Add_1, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P1_2, Pos.P1_2, Pos.P1_1)
++        });
++        // U+252B ┫ BOX DRAWINGS HEAVY VERTICAL AND LEFT
++        map.put(0x252B,
++            new Instruction[]{
++            new Instruction(Shape.HeavyLine, Pos.P0_1, Pos.P1_2, Pos.P1_2, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_1)
++        });
++        // U+252C ┬ BOX DRAWINGS LIGHT DOWN AND HORIZONTAL
++        map.put(0x252C,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_2, Pos.P1_1, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P1_2, Pos.P1_2, Pos.P1_1)
++        });
++        // U+252D ┭ BOX DRAWINGS LEFT HEAVY AND RIGHT DOWN LIGHT
++        map.put(0x252D,
++            new Instruction[]{
++            new Instruction(Shape.HeavyLine, Pos.P0_1, Pos.P1_2, Pos.P1_2_Add_0_5, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P1_2, Pos.P1_1, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P1_2, Pos.P1_2, Pos.P1_1)
++        });
++        // U+252E ┮ BOX DRAWINGS RIGHT HEAVY AND LEFT DOWN LIGHT
++        map.put(0x252E,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_2, Pos.P1_2, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P1_2_Sub_0_5, Pos.P1_2, Pos.P1_1, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P1_2, Pos.P1_2, Pos.P1_1)
++        });
++        // U+252F ┯ BOX DRAWINGS DOWN LIGHT AND HORIZONTAL HEAVY
++        map.put(0x252F,
++            new Instruction[]{
++            new Instruction(Shape.HeavyLine, Pos.P0_1, Pos.P1_2, Pos.P1_1, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P1_2, Pos.P1_2, Pos.P1_1)
++        });
++        // U+2530 ┰ BOX DRAWINGS DOWN HEAVY AND HORIZONTAL LIGHT
++        map.put(0x2530,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_2, Pos.P1_1, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P1_2, Pos.P1_2, Pos.P1_1)
++        });
++        // U+2531 ┱ BOX DRAWINGS RIGHT LIGHT AND LEFT DOWN HEAVY
++        map.put(0x2531,
++            new Instruction[]{
++            new Instruction(Shape.HeavyLine, Pos.P0_1, Pos.P1_2, Pos.P1_2_Add_1, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P1_2, Pos.P1_1, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P1_2, Pos.P1_2, Pos.P1_1)
++        });
++        // U+2532 ┲ BOX DRAWINGS LEFT LIGHT AND RIGHT DOWN HEAVY
++        map.put(0x2532,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_2, Pos.P1_2, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P1_2_Sub_1, Pos.P1_2, Pos.P1_1, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P1_2, Pos.P1_2, Pos.P1_1)
++        });
++        // U+2533 ┳ BOX DRAWINGS HEAVY DOWN AND HORIZONTAL
++        map.put(0x2533,
++            new Instruction[]{
++            new Instruction(Shape.HeavyLine, Pos.P0_1, Pos.P1_2, Pos.P1_1, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P1_2, Pos.P1_2, Pos.P1_1)
++        });
++        // U+2534 ┴ BOX DRAWINGS LIGHT UP AND HORIZONTAL
++        map.put(0x2534,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_2, Pos.P1_1, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_2)
++        });
++        // U+2535 ┵ BOX DRAWINGS LEFT HEAVY AND RIGHT UP LIGHT
++        map.put(0x2535,
++            new Instruction[]{
++            new Instruction(Shape.HeavyLine, Pos.P0_1, Pos.P1_2, Pos.P1_2_Add_0_5, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P1_2, Pos.P1_1, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_2)
++        });
++        // U+2536 ┶ BOX DRAWINGS RIGHT HEAVY AND LEFT UP LIGHT
++        map.put(0x2536,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_2, Pos.P1_2, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P1_2_Sub_0_5, Pos.P1_2, Pos.P1_1, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_2)
++        });
++        // U+2537 ┷ BOX DRAWINGS UP LIGHT AND HORIZONTAL HEAVY
++        map.put(0x2537,
++            new Instruction[]{
++            new Instruction(Shape.HeavyLine, Pos.P0_1, Pos.P1_2, Pos.P1_1, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_2)
++        });
++        // U+2538 ┸ BOX DRAWINGS UP HEAVY AND HORIZONTAL LIGHT
++        map.put(0x2538,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_2, Pos.P1_1, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_2)
++        });
++        // U+2539 ┹ BOX DRAWINGS RIGHT LIGHT AND LEFT UP HEAVY
++        map.put(0x2539,
++            new Instruction[]{
++            new Instruction(Shape.HeavyLine, Pos.P0_1, Pos.P1_2, Pos.P1_2_Add_1, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P1_2, Pos.P1_1, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_2)
++        });
++        // U+253A ┺ BOX DRAWINGS LEFT LIGHT AND RIGHT UP HEAVY
++        map.put(0x253A,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_2, Pos.P1_2, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P1_2_Sub_1, Pos.P1_2, Pos.P1_1, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_2)
++        });
++        // U+253B ┻ BOX DRAWINGS HEAVY UP AND HORIZONTAL
++        map.put(0x253B,
++            new Instruction[]{
++            new Instruction(Shape.HeavyLine, Pos.P0_1, Pos.P1_2, Pos.P1_1, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_2)
++        });
++        // U+253C ┼ BOX DRAWINGS LIGHT VERTICAL AND HORIZONTAL
++        map.put(0x253C,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_2, Pos.P1_1, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_1)
++        });
++        // U+253D ┽ BOX DRAWINGS LEFT HEAVY AND RIGHT VERTICAL LIGHT
++        map.put(0x253D,
++            new Instruction[]{
++            new Instruction(Shape.HeavyLine, Pos.P0_1, Pos.P1_2, Pos.P1_2, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P1_2, Pos.P1_1, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_1)
++        });
++        // U+253E ┾ BOX DRAWINGS RIGHT HEAVY AND LEFT VERTICAL LIGHT
++        map.put(0x253E,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_2, Pos.P1_2, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P1_2, Pos.P1_1, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_1)
++        });
++        // U+253F ┿ BOX DRAWINGS VERTICAL LIGHT AND HORIZONTAL HEAVY
++        map.put(0x253F,
++            new Instruction[]{
++            new Instruction(Shape.HeavyLine, Pos.P0_1, Pos.P1_2, Pos.P1_1, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_1)
++        });
++        // U+2540 ╀ BOX DRAWINGS UP HEAVY AND DOWN HORIZONTAL LIGHT
++        map.put(0x2540,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_2, Pos.P1_1, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P1_2, Pos.P1_2, Pos.P1_1)
++        });
++        // U+2541 ╁ BOX DRAWINGS DOWN HEAVY AND UP HORIZONTAL LIGHT
++        map.put(0x2541,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_2, Pos.P1_1, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P1_2, Pos.P1_2, Pos.P1_1)
++        });
++        // U+2542 ╂ BOX DRAWINGS VERTICAL HEAVY AND HORIZONTAL LIGHT
++        map.put(0x2542,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_2, Pos.P1_1, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_1)
++        });
++        // U+2543 ╃ BOX DRAWINGS LEFT UP HEAVY AND RIGHT DOWN LIGHT
++        map.put(0x2543,
++            new Instruction[]{
++            new Instruction(Shape.HeavyLine, Pos.P0_1, Pos.P1_2, Pos.P1_2_Add_1, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P1_2, Pos.P1_1, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P1_2, Pos.P1_2, Pos.P1_1)
++        });
++        // U+2544 ╄ BOX DRAWINGS RIGHT UP HEAVY AND LEFT DOWN LIGHT
++        map.put(0x2544,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_2, Pos.P1_2, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P1_2_Sub_1, Pos.P1_2, Pos.P1_1, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P1_2, Pos.P1_2, Pos.P1_1)
++        });
++        // U+2545 ╅ BOX DRAWINGS LEFT DOWN HEAVY AND RIGHT UP LIGHT
++        map.put(0x2545,
++            new Instruction[]{
++            new Instruction(Shape.HeavyLine, Pos.P0_1, Pos.P1_2, Pos.P1_2_Add_1, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P1_2, Pos.P1_1, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P1_2, Pos.P1_2, Pos.P1_1)
++        });
++        // U+2546 ╆ BOX DRAWINGS RIGHT DOWN HEAVY AND LEFT UP LIGHT
++        map.put(0x2546,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_2, Pos.P1_2, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P1_2_Sub_1, Pos.P1_2, Pos.P1_1, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P1_2, Pos.P1_2, Pos.P1_1)
++        });
++        // U+2547 ╇ BOX DRAWINGS DOWN LIGHT AND UP HORIZONTAL HEAVY
++        map.put(0x2547,
++            new Instruction[]{
++            new Instruction(Shape.HeavyLine, Pos.P0_1, Pos.P1_2, Pos.P1_1, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P1_2, Pos.P1_2, Pos.P1_1)
++        });
++        // U+2548 ╈ BOX DRAWINGS UP LIGHT AND DOWN HORIZONTAL HEAVY
++        map.put(0x2548,
++            new Instruction[]{
++            new Instruction(Shape.HeavyLine, Pos.P0_1, Pos.P1_2, Pos.P1_1, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P1_2, Pos.P1_2, Pos.P1_1)
++        });
++        // U+2549 ╉ BOX DRAWINGS RIGHT LIGHT AND LEFT VERTICAL HEAVY
++        map.put(0x2549,
++            new Instruction[]{
++            new Instruction(Shape.HeavyLine, Pos.P0_1, Pos.P1_2, Pos.P1_2, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P1_2, Pos.P1_1, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_1)
++        });
++        // U+254A ╊ BOX DRAWINGS LEFT LIGHT AND RIGHT VERTICAL HEAVY
++        map.put(0x254A,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_2, Pos.P1_2, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P1_2, Pos.P1_1, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_1)
++        });
++        // U+254B ╋ BOX DRAWINGS HEAVY VERTICAL AND HORIZONTAL
++        map.put(0x254B,
++            new Instruction[]{
++            new Instruction(Shape.HeavyLine, Pos.P0_1, Pos.P1_2, Pos.P1_1, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_1)
++        });
++        // U+254C ╌ BOX DRAWINGS LIGHT DOUBLE DASH HORIZONTAL
++        map.put(0x254C,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_2, Pos.P2_6, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P3_6, Pos.P1_2, Pos.P5_6, Pos.P1_2)
++        });
++        // U+254D ╍ BOX DRAWINGS HEAVY DOUBLE DASH HORIZONTAL
++        map.put(0x254D,
++            new Instruction[]{
++            new Instruction(Shape.HeavyLine, Pos.P0_1, Pos.P1_2, Pos.P2_6, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P3_6, Pos.P1_2, Pos.P5_6, Pos.P1_2)
++        });
++        // U+254E ╎ BOX DRAWINGS LIGHT DOUBLE DASH VERTICAL
++        map.put(0x254E,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P2_6),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P3_6, Pos.P1_2, Pos.P5_6)
++        });
++        // U+254F ╏ BOX DRAWINGS HEAVY DOUBLE DASH VERTICAL
++        map.put(0x254F,
++            new Instruction[]{
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P2_6),
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P3_6, Pos.P1_2, Pos.P5_6)
++        });
++        // U+2550 ═ BOX DRAWINGS DOUBLE HORIZONTAL
++        map.put(0x2550,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_2_Sub_1, Pos.P1_1, Pos.P1_2_Sub_1),
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_2_Add_1, Pos.P1_1, Pos.P1_2_Add_1)
++        });
++        // U+2551 ║ BOX DRAWINGS DOUBLE VERTICAL
++        map.put(0x2551,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P1_2_Sub_1, Pos.P0_1, Pos.P1_2_Sub_1, Pos.P1_1),
++            new Instruction(Shape.LightLine, Pos.P1_2_Add_1, Pos.P0_1, Pos.P1_2_Add_1, Pos.P1_1)
++        });
++        // U+2552 ╒ BOX DRAWINGS DOWN SINGLE AND RIGHT DOUBLE
++        map.put(0x2552,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P1_2_Sub_0_5, Pos.P1_2_Sub_1, Pos.P1_1, Pos.P1_2_Sub_1),
++            new Instruction(Shape.LightLine, Pos.P1_2_Sub_0_5, Pos.P1_2_Add_1, Pos.P1_1, Pos.P1_2_Add_1),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P1_2_Sub_1, Pos.P1_2, Pos.P1_1)
++        });
++        // U+2553 ╓ BOX DRAWINGS DOWN DOUBLE AND RIGHT SINGLE
++        map.put(0x2553,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P1_2_Sub_1, Pos.P1_2_Sub_0_5, Pos.P1_2_Sub_1, Pos.P1_1),
++            new Instruction(Shape.LightLine, Pos.P1_2_Add_1, Pos.P1_2_Sub_0_5, Pos.P1_2_Add_1, Pos.P1_1),
++            new Instruction(Shape.LightLine, Pos.P1_2_Sub_1, Pos.P1_2, Pos.P1_1, Pos.P1_2)
++        });
++        // U+2554 ╔ BOX DRAWINGS DOUBLE DOWN AND RIGHT
++        map.put(0x2554,
++            new Instruction[]{
++            new Instruction(Shape.EmptyRect, Pos.P1_2_Sub_1, Pos.P1_2_Sub_1, Pos.PMax, Pos.PMax),
++            new Instruction(Shape.EmptyRect, Pos.P1_2_Add_1, Pos.P1_2_Add_1, Pos.PMax, Pos.PMax)
++        });
++        // U+2555 ╕ BOX DRAWINGS DOWN SINGLE AND LEFT DOUBLE
++        map.put(0x2555,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_2_Sub_1, Pos.P1_2_Add_0_5, Pos.P1_2_Sub_1),
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_2_Add_1, Pos.P1_2_Add_0_5, Pos.P1_2_Add_1),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P1_2_Sub_1, Pos.P1_2, Pos.P1_1)
++        });
++        // U+2556 ╖ BOX DRAWINGS DOWN DOUBLE AND LEFT SINGLE
++        map.put(0x2556,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P1_2_Sub_1, Pos.P1_2_Sub_0_5, Pos.P1_2_Sub_1, Pos.P1_1),
++            new Instruction(Shape.LightLine, Pos.P1_2_Add_1, Pos.P1_2_Sub_0_5, Pos.P1_2_Add_1, Pos.P1_1),
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_2, Pos.P1_2_Add_1, Pos.P1_2)
++        });
++        // U+2557 ╗ BOX DRAWINGS DOUBLE DOWN AND LEFT
++        map.put(0x2557,
++            new Instruction[]{
++            new Instruction(Shape.EmptyRect, Pos.PMin, Pos.P1_2_Sub_1, Pos.P1_2_Add_1, Pos.PMax),
++            new Instruction(Shape.EmptyRect, Pos.PMin, Pos.P1_2_Add_1, Pos.P1_2_Sub_1, Pos.PMax)
++        });
++        // U+2558 ╘ BOX DRAWINGS UP SINGLE AND RIGHT DOUBLE
++        map.put(0x2558,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P1_2_Sub_0_5, Pos.P1_2_Sub_1, Pos.P1_1, Pos.P1_2_Sub_1),
++            new Instruction(Shape.LightLine, Pos.P1_2_Sub_0_5, Pos.P1_2_Add_1, Pos.P1_1, Pos.P1_2_Add_1),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_2_Add_1)
++        });
++        // U+2559 ╙ BOX DRAWINGS UP DOUBLE AND RIGHT SINGLE
++        map.put(0x2559,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P1_2_Sub_1, Pos.P0_1, Pos.P1_2_Sub_1, Pos.P1_2_Add_0_5),
++            new Instruction(Shape.LightLine, Pos.P1_2_Add_1, Pos.P0_1, Pos.P1_2_Add_1, Pos.P1_2_Add_0_5),
++            new Instruction(Shape.LightLine, Pos.P1_2_Sub_1, Pos.P1_2, Pos.P1_1, Pos.P1_2)
++        });
++        // U+255A ╚ BOX DRAWINGS DOUBLE UP AND RIGHT
++        map.put(0x255A,
++            new Instruction[]{
++            new Instruction(Shape.EmptyRect, Pos.P1_2_Sub_1, Pos.PMin, Pos.PMax, Pos.P1_2_Add_1),
++            new Instruction(Shape.EmptyRect, Pos.P1_2_Add_1, Pos.PMin, Pos.PMax, Pos.P1_2_Sub_1)
++        });
++        // U+255B ╛ BOX DRAWINGS UP SINGLE AND LEFT DOUBLE
++        map.put(0x255B,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_2_Sub_1, Pos.P1_2_Add_0_5, Pos.P1_2_Sub_1),
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_2_Add_1, Pos.P1_2_Add_0_5, Pos.P1_2_Add_1),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_2_Add_1)
++        });
++        // U+255C ╜ BOX DRAWINGS UP DOUBLE AND LEFT SINGLE
++        map.put(0x255C,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P1_2_Sub_1, Pos.P0_1, Pos.P1_2_Sub_1, Pos.P1_2_Add_0_5),
++            new Instruction(Shape.LightLine, Pos.P1_2_Add_1, Pos.P0_1, Pos.P1_2_Add_1, Pos.P1_2_Add_0_5),
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_2, Pos.P1_2_Add_1, Pos.P1_2)
++        });
++        // U+255D ╝ BOX DRAWINGS DOUBLE UP AND LEFT
++        map.put(0x255D,
++            new Instruction[]{
++            new Instruction(Shape.EmptyRect, Pos.PMin, Pos.PMin, Pos.P1_2_Add_1, Pos.P1_2_Add_1),
++            new Instruction(Shape.EmptyRect, Pos.PMin, Pos.PMin, Pos.P1_2_Sub_1, Pos.P1_2_Sub_1)
++        });
++        // U+255E ╞ BOX DRAWINGS VERTICAL SINGLE AND RIGHT DOUBLE
++        map.put(0x255E,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P1_2_Sub_1, Pos.P1_1, Pos.P1_2_Sub_1),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P1_2_Add_1, Pos.P1_1, Pos.P1_2_Add_1),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_1)
++        });
++        // U+255F ╟ BOX DRAWINGS VERTICAL DOUBLE AND RIGHT SINGLE
++        map.put(0x255F,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P1_2_Sub_1, Pos.P0_1, Pos.P1_2_Sub_1, Pos.P1_1),
++            new Instruction(Shape.LightLine, Pos.P1_2_Add_1, Pos.P0_1, Pos.P1_2_Add_1, Pos.P1_1),
++            new Instruction(Shape.LightLine, Pos.P1_2_Add_1, Pos.P1_2, Pos.P1_1, Pos.P1_2)
++        });
++        // U+2560 ╠ BOX DRAWINGS DOUBLE VERTICAL AND RIGHT
++        map.put(0x2560,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P1_2_Sub_1, Pos.P0_1, Pos.P1_2_Sub_1, Pos.P1_1),
++            new Instruction(Shape.EmptyRect, Pos.P1_2_Add_1, Pos.PMin, Pos.PMax, Pos.P1_2_Sub_1),
++            new Instruction(Shape.EmptyRect, Pos.P1_2_Add_1, Pos.P1_2_Add_1, Pos.PMax, Pos.PMax)
++        });
++        // U+2561 ╡ BOX DRAWINGS VERTICAL SINGLE AND LEFT DOUBLE
++        map.put(0x2561,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_2_Sub_1, Pos.P1_2, Pos.P1_2_Sub_1),
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_2_Add_1, Pos.P1_2, Pos.P1_2_Add_1),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_1)
++        });
++        // U+2562 ╢ BOX DRAWINGS VERTICAL DOUBLE AND LEFT SINGLE
++        map.put(0x2562,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P1_2_Sub_1, Pos.P0_1, Pos.P1_2_Sub_1, Pos.P1_1),
++            new Instruction(Shape.LightLine, Pos.P1_2_Add_1, Pos.P0_1, Pos.P1_2_Add_1, Pos.P1_1),
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_2, Pos.P1_2_Sub_1, Pos.P1_2)
++        });
++        // U+2563 ╣ BOX DRAWINGS DOUBLE VERTICAL AND LEFT
++        map.put(0x2563,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P1_2_Add_1, Pos.P0_1, Pos.P1_2_Add_1, Pos.P1_1),
++            new Instruction(Shape.EmptyRect, Pos.PMin, Pos.PMin, Pos.P1_2_Sub_1, Pos.P1_2_Sub_1),
++            new Instruction(Shape.EmptyRect, Pos.PMin, Pos.P1_2_Add_1, Pos.P1_2_Sub_1, Pos.PMax)
++        });
++        // U+2564 ╤ BOX DRAWINGS DOWN SINGLE AND HORIZONTAL DOUBLE
++        map.put(0x2564,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_2_Sub_1, Pos.P1_1, Pos.P1_2_Sub_1),
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_2_Add_1, Pos.P1_1, Pos.P1_2_Add_1),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P1_2_Add_1, Pos.P1_2, Pos.P1_1)
++        });
++        // U+2565 ╥ BOX DRAWINGS DOWN DOUBLE AND HORIZONTAL SINGLE
++        map.put(0x2565,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_2, Pos.P1_1, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P1_2_Sub_1, Pos.P1_2, Pos.P1_2_Sub_1, Pos.P1_1),
++            new Instruction(Shape.LightLine, Pos.P1_2_Add_1, Pos.P1_2, Pos.P1_2_Add_1, Pos.P1_1)
++        });
++        // U+2566 ╦ BOX DRAWINGS DOUBLE DOWN AND HORIZONTAL
++        map.put(0x2566,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_2_Sub_1, Pos.P1_1, Pos.P1_2_Sub_1),
++            new Instruction(Shape.EmptyRect, Pos.PMin, Pos.P1_2_Add_1, Pos.P1_2_Sub_1, Pos.PMax),
++            new Instruction(Shape.EmptyRect, Pos.P1_2_Add_1, Pos.P1_2_Add_1, Pos.PMax, Pos.PMax)
++        });
++        // U+2567 ╧ BOX DRAWINGS UP SINGLE AND HORIZONTAL DOUBLE
++        map.put(0x2567,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_2_Sub_1, Pos.P1_1, Pos.P1_2_Sub_1),
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_2_Add_1, Pos.P1_1, Pos.P1_2_Add_1),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_2_Sub_1)
++        });
++        // U+2568 ╨ BOX DRAWINGS UP DOUBLE AND HORIZONTAL SINGLE
++        map.put(0x2568,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_2, Pos.P1_1, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P1_2_Sub_1, Pos.P0_1, Pos.P1_2_Sub_1, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P1_2_Add_1, Pos.P0_1, Pos.P1_2_Add_1, Pos.P1_2)
++        });
++        // U+2569 ╩ BOX DRAWINGS DOUBLE UP AND HORIZONTAL
++        map.put(0x2569,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_2_Add_1, Pos.P1_1, Pos.P1_2_Add_1),
++            new Instruction(Shape.EmptyRect, Pos.PMin, Pos.PMin, Pos.P1_2_Sub_1, Pos.P1_2_Sub_1),
++            new Instruction(Shape.EmptyRect, Pos.P1_2_Add_1, Pos.PMin, Pos.PMax, Pos.P1_2_Sub_1)
++        });
++        // U+256A ╪ BOX DRAWINGS VERTICAL SINGLE AND HORIZONTAL DOUBLE
++        map.put(0x256A,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_2_Sub_1, Pos.P1_1, Pos.P1_2_Sub_1),
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_2_Add_1, Pos.P1_1, Pos.P1_2_Add_1),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_1)
++        });
++        // U+256B ╫ BOX DRAWINGS VERTICAL DOUBLE AND HORIZONTAL SINGLE
++        map.put(0x256B,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P1_2_Sub_1, Pos.P0_1, Pos.P1_2_Sub_1, Pos.P1_1),
++            new Instruction(Shape.LightLine, Pos.P1_2_Add_1, Pos.P0_1, Pos.P1_2_Add_1, Pos.P1_1),
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_2, Pos.P1_1, Pos.P1_2)
++        });
++        // U+256C ╬ BOX DRAWINGS DOUBLE VERTICAL AND HORIZONTAL
++        map.put(0x256C,
++            new Instruction[]{
++            new Instruction(Shape.EmptyRect, Pos.PMin, Pos.PMin, Pos.P1_2_Sub_1, Pos.P1_2_Sub_1),
++            new Instruction(Shape.EmptyRect, Pos.P1_2_Add_1, Pos.PMin, Pos.PMax, Pos.P1_2_Sub_1),
++            new Instruction(Shape.EmptyRect, Pos.PMin, Pos.P1_2_Add_1, Pos.P1_2_Sub_1, Pos.PMax),
++            new Instruction(Shape.EmptyRect, Pos.P1_2_Add_1, Pos.P1_2_Add_1, Pos.PMax, Pos.PMax)
++        });
++        // U+256D ╭ BOX DRAWINGS LIGHT ARC DOWN AND RIGHT
++        map.put(0x256D,
++            new Instruction[]{
++            new Instruction(Shape.RoundRect, Pos.P1_2, Pos.P1_2, Pos.PMax, Pos.PMax)
++        });
++        // U+256E ╮ BOX DRAWINGS LIGHT ARC DOWN AND LEFT
++        map.put(0x256E,
++            new Instruction[]{
++            new Instruction(Shape.RoundRect, Pos.PMin, Pos.P1_2, Pos.P1_2, Pos.PMax)
++        });
++        // U+256F ╯ BOX DRAWINGS LIGHT ARC UP AND LEFT
++        map.put(0x256F,
++            new Instruction[]{
++            new Instruction(Shape.RoundRect, Pos.PMin, Pos.PMin, Pos.P1_2, Pos.P1_2)
++        });
++        // U+2570 ╰ BOX DRAWINGS LIGHT ARC UP AND RIGHT
++        map.put(0x2570,
++            new Instruction[]{
++            new Instruction(Shape.RoundRect, Pos.P1_2, Pos.PMin, Pos.PMax, Pos.P1_2)
++        });
++        // U+2571 ╱ BOX DRAWINGS LIGHT DIAGONAL UPPER RIGHT TO LOWER LEFT
++        map.put(0x2571,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_1, Pos.P1_1, Pos.P0_1)
++        });
++        // U+2572 ╲ BOX DRAWINGS LIGHT DIAGONAL UPPER LEFT TO LOWER RIGHT
++        map.put(0x2572,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P0_1, Pos.P1_1, Pos.P1_1)
++        });
++        // U+2573 ╳ BOX DRAWINGS LIGHT DIAGONAL CROSS
++        map.put(0x2573,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_1, Pos.P1_1, Pos.P0_1),
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P0_1, Pos.P1_1, Pos.P1_1)
++        });
++        // U+2574 ╴ BOX DRAWINGS LIGHT LEFT
++        map.put(0x2574,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_2, Pos.P1_2, Pos.P1_2)
++        });
++        // U+2575 ╵ BOX DRAWINGS LIGHT UP
++        map.put(0x2575,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_2)
++        });
++        // U+2576 ╶ BOX DRAWINGS LIGHT RIGHT
++        map.put(0x2576,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P1_2, Pos.P1_1, Pos.P1_2)
++        });
++        // U+2577 ╷ BOX DRAWINGS LIGHT DOWN
++        map.put(0x2577,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P1_2, Pos.P1_2, Pos.P1_1)
++        });
++        // U+2578 ╸ BOX DRAWINGS HEAVY LEFT
++        map.put(0x2578,
++            new Instruction[]{
++            new Instruction(Shape.HeavyLine, Pos.P0_1, Pos.P1_2, Pos.P1_2, Pos.P1_2)
++        });
++        // U+2579 ╹ BOX DRAWINGS HEAVY UP
++        map.put(0x2579,
++            new Instruction[]{
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_2)
++        });
++        // U+257A ╺ BOX DRAWINGS HEAVY RIGHT
++        map.put(0x257A,
++            new Instruction[]{
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P1_2, Pos.P1_1, Pos.P1_2)
++        });
++        // U+257B ╻ BOX DRAWINGS HEAVY DOWN
++        map.put(0x257B,
++            new Instruction[]{
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P1_2, Pos.P1_2, Pos.P1_1)
++        });
++        // U+257C ╼ BOX DRAWINGS LIGHT LEFT AND HEAVY RIGHT
++        map.put(0x257C,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_2, Pos.P1_2, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P1_2, Pos.P1_1, Pos.P1_2)
++        });
++        // U+257D ╽ BOX DRAWINGS LIGHT UP AND HEAVY DOWN
++        map.put(0x257D,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_2),
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P1_2, Pos.P1_2, Pos.P1_1)
++        });
++        // U+257E ╾ BOX DRAWINGS HEAVY LEFT AND LIGHT RIGHT
++        map.put(0x257E,
++            new Instruction[]{
++            new Instruction(Shape.HeavyLine, Pos.P0_1, Pos.P1_2, Pos.P1_2, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P1_2, Pos.P1_1, Pos.P1_2)
++        });
++        // U+257F ╿ BOX DRAWINGS HEAVY UP AND LIGHT DOW
++        map.put(0x257F,
++            new Instruction[]{
++            new Instruction(Shape.HeavyLine, Pos.P1_2, Pos.P0_1, Pos.P1_2, Pos.P1_2),
++            new Instruction(Shape.LightLine, Pos.P1_2, Pos.P1_2, Pos.P1_2, Pos.P1_1)
++        });
++        // U+2580 ▀ UPPER HALF BLOCK
++        map.put(0x2580,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P1_1, Pos.P1_2)
++        });
++        // U+2581 ▁ LOWER ONE EIGHTH BLOCK
++        map.put(0x2581,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P7_8, Pos.P1_1, Pos.P1_1)
++        });
++        // U+2582 ▂ LOWER ONE QUARTER BLOCK
++        map.put(0x2582,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P3_4, Pos.P1_1, Pos.P1_1)
++        });
++        // U+2583 ▃ LOWER THREE EIGHTHS BLOCK
++        map.put(0x2583,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P5_8, Pos.P1_1, Pos.P1_1)
++        });
++        // U+2584 ▄ LOWER HALF BLOCK
++        map.put(0x2584,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P1_2, Pos.P1_1, Pos.P1_1)
++        });
++        // U+2585 ▅ LOWER FIVE EIGHTHS BLOCK
++        map.put(0x2585,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P3_8, Pos.P1_1, Pos.P1_1)
++        });
++        // U+2586 ▆ LOWER THREE QUARTERS BLOCK
++        map.put(0x2586,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P1_4, Pos.P1_1, Pos.P1_1)
++        });
++        // U+2587 ▇ LOWER SEVEN EIGHTHS BLOCK
++        map.put(0x2587,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P1_8, Pos.P1_1, Pos.P1_1)
++        });
++        // U+2588 █ FULL BLOCK
++        map.put(0x2588,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P1_1, Pos.P1_1)
++        });
++        // U+2589 ▉ LEFT SEVEN EIGHTHS BLOCK
++        map.put(0x2589,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P7_8, Pos.P1_1)
++        });
++        // U+258A ▊ LEFT THREE QUARTERS BLOCK
++        map.put(0x258A,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P3_4, Pos.P1_1)
++        });
++        // U+258B ▋ LEFT FIVE EIGHTHS BLOCK
++        map.put(0x258B,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P5_8, Pos.P1_1)
++        });
++        // U+258C ▌ LEFT HALF BLOCK
++        map.put(0x258C,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P1_2, Pos.P1_1)
++        });
++        // U+258D ▍ LEFT THREE EIGHTHS BLOCK
++        map.put(0x258D,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P3_8, Pos.P1_1)
++        });
++        // U+258E ▎ LEFT ONE QUARTER BLOCK
++        map.put(0x258E,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P1_4, Pos.P1_1)
++        });
++        // U+258F ▏ LEFT ONE EIGHTH BLOCK
++        map.put(0x258F,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P1_8, Pos.P1_1)
++        });
++        // U+2590 ▐ RIGHT HALF BLOCK
++        map.put(0x2590,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P0_1, Pos.P1_1, Pos.P1_1)
++        });
++        // U+2591 ░ LIGHT SHADE
++        map.put(0x2591,
++            new Instruction[]{
++            new Instruction(Shape.Filled025, Pos.P0_1, Pos.P0_1, Pos.P1_1, Pos.P1_1)
++        });
++        // U+2592 ▒ MEDIUM SHADE
++        map.put(0x2592,
++            new Instruction[]{
++            new Instruction(Shape.Filled050, Pos.P0_1, Pos.P0_1, Pos.P1_1, Pos.P1_1)
++        });
++        // U+2593 ▓ DARK SHADE
++        map.put(0x2593,
++            new Instruction[]{
++            new Instruction(Shape.Filled075, Pos.P0_1, Pos.P0_1, Pos.P1_1, Pos.P1_1)
++        });
++        // U+2594 ▔ UPPER ONE EIGHTH BLOCK
++        map.put(0x2594,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P1_1, Pos.P1_8)
++        });
++        // U+2595 ▕ RIGHT ONE EIGHTH BLOCK
++        map.put(0x2595,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P7_8, Pos.P0_1, Pos.P1_1, Pos.P1_1)
++        });
++        // U+2596 ▖ QUADRANT LOWER LEFT
++        map.put(0x2596,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P1_2, Pos.P1_2, Pos.P1_1)
++        });
++        // U+2597 ▗ QUADRANT LOWER RIGHT
++        map.put(0x2597,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P1_2, Pos.P1_1, Pos.P1_1)
++        });
++        // U+2598 ▘ QUADRANT UPPER LEFT
++        map.put(0x2598,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P1_2, Pos.P1_2)
++        });
++        // U+2599 ▙ QUADRANT UPPER LEFT AND LOWER LEFT AND LOWER RIGHT
++        map.put(0x2599,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P1_2, Pos.P1_1),
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P1_2, Pos.P1_1, Pos.P1_1)
++        });
++        // U+259A ▚ QUADRANT UPPER LEFT AND LOWER RIGHT
++        map.put(0x259A,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P1_2, Pos.P1_2),
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P1_2, Pos.P1_1, Pos.P1_1)
++        });
++        // U+259B ▛ QUADRANT UPPER LEFT AND UPPER RIGHT AND LOWER LEFT
++        map.put(0x259B,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P1_2, Pos.P1_1),
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P0_1, Pos.P1_1, Pos.P1_2)
++        });
++        // U+259C ▜ QUADRANT UPPER LEFT AND UPPER RIGHT AND LOWER RIGHT
++        map.put(0x259C,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P1_2, Pos.P1_2),
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P0_1, Pos.P1_1, Pos.P1_1)
++        });
++        // U+259D ▝ QUADRANT UPPER RIGHT
++        map.put(0x259D,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P0_1, Pos.P1_1, Pos.P1_2)
++        });
++        // U+259E ▞ QUADRANT UPPER RIGHT AND LOWER LEFT
++        map.put(0x259E,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P1_2, Pos.P1_2, Pos.P1_1),
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P0_1, Pos.P1_1, Pos.P1_2)
++        });
++        // U+259F ▟ QUADRANT UPPER RIGHT AND LOWER LEFT AND LOWER RIGHT
++        map.put(0x259F,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P1_2, Pos.P1_2, Pos.P1_1),
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P0_1, Pos.P1_1, Pos.P1_1)
++        });
++    }
++
++    private static void loadPowerline(java.util.Map<Integer, Instruction[]> map) {
++        // U+E0B0 Right triangle solid
++        map.put(0xE0B0,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P0_1, Pos.P1_1, Pos.P1_2),
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P1_1, Pos.PMin, Pos.PMin)
++        });
++        // U+E0B1 Right triangle line
++        map.put(0xE0B1,
++            new Instruction[]{
++            new Instruction(Shape.OpenLinePath, Pos.P0_1, Pos.P0_1, Pos.P1_1_Sub_0_5, Pos.P1_2),
++            new Instruction(Shape.OpenLinePath, Pos.P0_1, Pos.P1_1, Pos.PMin, Pos.PMin)
++        });
++        // U+E0B2 Left triangle solid
++        map.put(0xE0B2,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_1, Pos.P0_1, Pos.P0_1, Pos.P1_2),
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_1, Pos.P1_1, Pos.PMin, Pos.PMin)
++        });
++        // U+E0B3 Left triangle line
++        map.put(0xE0B3,
++            new Instruction[]{
++            new Instruction(Shape.OpenLinePath, Pos.P1_1, Pos.P0_1, Pos.P0_1_Add_0_5, Pos.P1_2),
++            new Instruction(Shape.OpenLinePath, Pos.P1_1, Pos.P1_1, Pos.PMin, Pos.PMin)
++        });
++        // U+E0B4 Right semi-circle solid
++        map.put(0xE0B4,
++            new Instruction[]{
++            new Instruction(Shape.FilledEllipsis, Pos.P0_1, Pos.P1_2, Pos.P1_1, Pos.P1_2)
++        });
++        // U+E0B5 Right semi-circle line
++        map.put(0xE0B5,
++            new Instruction[]{
++            new Instruction(Shape.EmptyEllipsis, Pos.P0_1, Pos.P1_2, Pos.P1_1_Sub_0_5, Pos.P1_2_Sub_0_5)
++        });
++        // U+E0B6 Left semi-circle solid
++        map.put(0xE0B6,
++            new Instruction[]{
++            new Instruction(Shape.FilledEllipsis, Pos.P1_1, Pos.P1_2, Pos.P1_1, Pos.P1_2)
++        });
++        // U+E0B7 Left semi-circle line
++        map.put(0xE0B7,
++            new Instruction[]{
++            new Instruction(Shape.EmptyEllipsis, Pos.P1_1, Pos.P1_2, Pos.P1_1_Sub_0_5, Pos.P1_2_Sub_0_5)
++        });
++        // U+E0B8 Lower left triangle
++        map.put(0xE0B8,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P0_1, Pos.P0_1, Pos.P1_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_1, Pos.P1_1, Pos.PMin, Pos.PMin)
++        });
++        // U+E0B9 Backslash separator
++        map.put(0xE0B9,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P0_1, Pos.P1_1, Pos.P1_1)
++        });
++        // U+E0BA Lower right triangle
++        map.put(0xE0BA,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P1_1, Pos.P1_1, Pos.P1_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_1, Pos.P0_1, Pos.PMin, Pos.PMin)
++        });
++        // U+E0BB Forward slash separator
++        map.put(0xE0BB,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_1, Pos.P1_1, Pos.P0_1)
++        });
++        // U+E0BC Upper left triangle
++        map.put(0xE0BC,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P1_1, Pos.P0_1, Pos.P0_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_1, Pos.P0_1, Pos.PMin, Pos.PMin)
++        });
++        // U+E0BD Forward slash separator
++        map.put(0xE0BD,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P1_1, Pos.P1_1, Pos.P0_1)
++        });
++        // U+E0BE Upper right triangle
++        map.put(0xE0BE,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P0_1, Pos.P1_1, Pos.P0_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_1, Pos.P1_1, Pos.PMin, Pos.PMin)
++        });
++        // U+E0BF Backslash separator
++        map.put(0xE0BF,
++            new Instruction[]{
++            new Instruction(Shape.LightLine, Pos.P0_1, Pos.P0_1, Pos.P1_1, Pos.P1_1)
++        });
++    }
++
++    private static void loadLegacyComputing(java.util.Map<Integer, Instruction[]> map) {
++        // U+1FB00 '🬀' BLOCK SEXTANT-1
++        map.put(0x1FB00,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P1_2, Pos.P3_9)
++        });
++        // U+1FB01 '🬁' BLOCK SEXTANT-2
++        map.put(0x1FB01,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P0_1, Pos.P1_1, Pos.P3_9)
++        });
++        // U+1FB02 '🬂' BLOCK SEXTANT-12
++        map.put(0x1FB02,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P1_1, Pos.P3_9)
++        });
++        // U+1FB03 '🬃' BLOCK SEXTANT-3
++        map.put(0x1FB03,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P3_9, Pos.P1_2, Pos.P6_9)
++        });
++        // U+1FB04 '🬄' BLOCK SEXTANT-13
++        map.put(0x1FB04,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P1_2, Pos.P6_9)
++        });
++        // U+1FB05 '🬅' BLOCK SEXTANT-23
++        map.put(0x1FB05,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P0_1, Pos.P1_1, Pos.P3_9),
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P3_9, Pos.P1_2, Pos.P6_9)
++        });
++        // U+1FB06 '🬆' BLOCK SEXTANT-123
++        map.put(0x1FB06,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P1_2, Pos.P6_9),
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P0_1, Pos.P1_1, Pos.P3_9)
++        });
++        // U+1FB07 '🬇' BLOCK SEXTANT-4
++        map.put(0x1FB07,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P3_9, Pos.P1_1, Pos.P6_9)
++        });
++        // U+1FB08 '🬈' BLOCK SEXTANT-14
++        map.put(0x1FB08,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P1_2, Pos.P3_9),
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P3_9, Pos.P1_1, Pos.P6_9)
++        });
++        // U+1FB09 '🬉' BLOCK SEXTANT-24
++        map.put(0x1FB09,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P0_1, Pos.P1_1, Pos.P6_9)
++        });
++        // U+1FB0A '🬊' BLOCK SEXTANT-124
++        map.put(0x1FB0A,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P0_1, Pos.P1_1, Pos.P6_9),
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P1_2, Pos.P3_9)
++        });
++        // U+1FB0B '🬋' BLOCK SEXTANT-34
++        map.put(0x1FB0B,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P3_9, Pos.P1_1, Pos.P6_9)
++        });
++        // U+1FB0C '🬌' BLOCK SEXTANT-134
++        map.put(0x1FB0C,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P1_2, Pos.P6_9),
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P3_9, Pos.P1_1, Pos.P6_9)
++        });
++        // U+1FB0D '🬍' BLOCK SEXTANT-234
++        map.put(0x1FB0D,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P0_1, Pos.P1_1, Pos.P6_9),
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P3_9, Pos.P1_2, Pos.P6_9)
++        });
++        // U+1FB0E '🬎' BLOCK SEXTANT-1234
++        map.put(0x1FB0E,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P1_1, Pos.P6_9)
++        });
++        // U+1FB0F '🬏' BLOCK SEXTANT-5
++        map.put(0x1FB0F,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P6_9, Pos.P1_2, Pos.P1_1)
++        });
++        // U+1FB10 '🬐' BLOCK SEXTANT-15
++        map.put(0x1FB10,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P1_2, Pos.P3_9),
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P6_9, Pos.P1_2, Pos.P1_1)
++        });
++        // U+1FB11 '🬑' BLOCK SEXTANT-25
++        map.put(0x1FB11,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P0_1, Pos.P1_1, Pos.P3_9),
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P6_9, Pos.P1_2, Pos.P1_1)
++        });
++        // U+1FB12 '🬒' BLOCK SEXTANT-125
++        map.put(0x1FB12,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P1_1, Pos.P3_9),
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P6_9, Pos.P1_2, Pos.P1_1)
++        });
++        // U+1FB13 '🬓' BLOCK SEXTANT-35
++        map.put(0x1FB13,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P3_9, Pos.P1_2, Pos.P1_1)
++        });
++        // U+1FB14 '🬔' BLOCK SEXTANT-235
++        map.put(0x1FB14,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P3_9, Pos.P1_2, Pos.P1_1),
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P0_1, Pos.P1_1, Pos.P3_9)
++        });
++        // U+1FB15 '🬕' BLOCK SEXTANT-1235
++        map.put(0x1FB15,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P1_2, Pos.P1_1),
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P0_1, Pos.P1_1, Pos.P3_9)
++        });
++        // U+1FB16 '🬖' BLOCK SEXTANT-45
++        map.put(0x1FB16,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P3_9, Pos.P1_1, Pos.P6_9),
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P6_9, Pos.P1_2, Pos.P1_1)
++        });
++        // U+1FB17 '🬗' BLOCK SEXTANT-145
++        map.put(0x1FB17,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P1_2, Pos.P3_9),
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P3_9, Pos.P1_1, Pos.P6_9),
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P6_9, Pos.P1_2, Pos.P1_1)
++        });
++        // U+1FB18 '🬘' BLOCK SEXTANT-245
++        map.put(0x1FB18,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P0_1, Pos.P1_1, Pos.P6_9),
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P6_9, Pos.P1_2, Pos.P1_1)
++        });
++        // U+1FB19 '🬙' BLOCK SEXTANT-1245
++        map.put(0x1FB19,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P0_1, Pos.P1_1, Pos.P6_9),
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P1_2, Pos.P3_9),
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P6_9, Pos.P1_2, Pos.P1_1)
++        });
++        // U+1FB1A '🬚' BLOCK SEXTANT-345
++        map.put(0x1FB1A,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P3_9, Pos.P1_2, Pos.P1_1),
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P3_9, Pos.P1_1, Pos.P6_9)
++        });
++        // U+1FB1B '🬛' BLOCK SEXTANT-1345
++        map.put(0x1FB1B,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P1_2, Pos.P1_1),
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P3_9, Pos.P1_1, Pos.P6_9)
++        });
++        // U+1FB1C '🬜' BLOCK SEXTANT-2345
++        map.put(0x1FB1C,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P0_1, Pos.P1_1, Pos.P6_9),
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P3_9, Pos.P1_2, Pos.P1_1)
++        });
++        // U+1FB1D '🬝' BLOCK SEXTANT-12345
++        map.put(0x1FB1D,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P1_1, Pos.P6_9),
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P6_9, Pos.P1_2, Pos.P1_1)
++        });
++        // U+1FB1E '🬞' BLOCK SEXTANT-6
++        map.put(0x1FB1E,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P6_9, Pos.P1_1, Pos.P1_1)
++        });
++        // U+1FB1F '🬟' BLOCK SEXTANT-16
++        map.put(0x1FB1F,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P1_2, Pos.P3_9),
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P6_9, Pos.P1_1, Pos.P1_1)
++        });
++        // U+1FB20 '🬠' BLOCK SEXTANT-26
++        map.put(0x1FB20,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P0_1, Pos.P1_1, Pos.P3_9),
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P6_9, Pos.P1_1, Pos.P1_1)
++        });
++        // U+1FB21 '🬡' BLOCK SEXTANT-126
++        map.put(0x1FB21,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P1_1, Pos.P3_9),
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P6_9, Pos.P1_1, Pos.P1_1)
++        });
++        // U+1FB22 '🬢' BLOCK SEXTANT-36
++        map.put(0x1FB22,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P3_9, Pos.P1_2, Pos.P6_9),
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P6_9, Pos.P1_1, Pos.P1_1)
++        });
++        // U+1FB23 '🬣' BLOCK SEXTANT-136
++        map.put(0x1FB23,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P1_2, Pos.P6_9),
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P6_9, Pos.P1_1, Pos.P1_1)
++        });
++        // U+1FB24 '🬤' BLOCK SEXTANT-236
++        map.put(0x1FB24,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P0_1, Pos.P1_1, Pos.P3_9),
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P3_9, Pos.P1_2, Pos.P6_9),
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P6_9, Pos.P1_1, Pos.P1_1)
++        });
++        // U+1FB25 '🬥' BLOCK SEXTANT-1236
++        map.put(0x1FB25,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P1_2, Pos.P6_9),
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P0_1, Pos.P1_1, Pos.P3_9),
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P6_9, Pos.P1_1, Pos.P1_1)
++        });
++        // U+1FB26 '🬦' BLOCK SEXTANT-46
++        map.put(0x1FB26,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P3_9, Pos.P1_1, Pos.P1_1)
++        });
++        // U+1FB27 '🬧' BLOCK SEXTANT-146
++        map.put(0x1FB27,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P3_9, Pos.P1_1, Pos.P1_1),
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P1_2, Pos.P3_9)
++        });
++        // U+1FB28 '🬨' BLOCK SEXTANT-1246
++        map.put(0x1FB28,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P0_1, Pos.P1_1, Pos.P1_1),
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P1_2, Pos.P3_9)
++        });
++        // U+1FB29 '🬩' BLOCK SEXTANT-346
++        map.put(0x1FB29,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P3_9, Pos.P1_1, Pos.P1_1),
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P3_9, Pos.P1_2, Pos.P6_9)
++        });
++        // U+1FB2A '🬪' BLOCK SEXTANT-1346
++        map.put(0x1FB2A,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P1_2, Pos.P6_9),
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P3_9, Pos.P1_1, Pos.P1_1)
++        });
++        // U+1FB2B '🬫' BLOCK SEXTANT-2346
++        map.put(0x1FB2B,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P0_1, Pos.P1_1, Pos.P1_1),
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P3_9, Pos.P1_2, Pos.P6_9)
++        });
++        // U+1FB2C '🬬' BLOCK SEXTANT-12346
++        map.put(0x1FB2C,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P1_1, Pos.P6_9),
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P6_9, Pos.P1_1, Pos.P1_1)
++        });
++        // U+1FB2D '🬭' BLOCK SEXTANT-56
++        map.put(0x1FB2D,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P6_9, Pos.P1_1, Pos.P1_1)
++        });
++        // U+1FB2E '🬮' BLOCK SEXTANT-156
++        map.put(0x1FB2E,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P6_9, Pos.P1_1, Pos.P1_1),
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P1_2, Pos.P3_9)
++        });
++        // U+1FB2F '🬯' BLOCK SEXTANT-256
++        map.put(0x1FB2F,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P6_9, Pos.P1_1, Pos.P1_1),
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P0_1, Pos.P1_1, Pos.P3_9)
++        });
++        // U+1FB30 '🬰' BLOCK SEXTANT-1256
++        map.put(0x1FB30,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P1_1, Pos.P3_9),
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P6_9, Pos.P1_1, Pos.P1_1)
++        });
++        // U+1FB31 '🬱' BLOCK SEXTANT-356
++        map.put(0x1FB31,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P3_9, Pos.P1_2, Pos.P1_1),
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P6_9, Pos.P1_1, Pos.P1_1)
++        });
++        // U+1FB32 '🬲' BLOCK SEXTANT-1356
++        map.put(0x1FB32,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P1_2, Pos.P1_1),
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P6_9, Pos.P1_1, Pos.P1_1)
++        });
++        // U+1FB33 '🬳' BLOCK SEXTANT-2356
++        map.put(0x1FB33,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P3_9, Pos.P1_2, Pos.P1_1),
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P0_1, Pos.P1_1, Pos.P3_9),
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P6_9, Pos.P1_1, Pos.P1_1)
++        });
++        // U+1FB34 '🬴' BLOCK SEXTANT-12356
++        map.put(0x1FB34,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P1_2, Pos.P1_1),
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P0_1, Pos.P1_1, Pos.P3_9),
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P6_9, Pos.P1_1, Pos.P1_1)
++        });
++        // U+1FB35 '🬵' BLOCK SEXTANT-456
++        map.put(0x1FB35,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P3_9, Pos.P1_1, Pos.P1_1),
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P6_9, Pos.P1_2, Pos.P1_1)
++        });
++        // U+1FB36 '🬶' BLOCK SEXTANT-1456
++        map.put(0x1FB36,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P3_9, Pos.P1_1, Pos.P1_1),
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P1_2, Pos.P3_9),
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P6_9, Pos.P1_2, Pos.P1_1)
++        });
++        // U+1FB37 '🬷' BLOCK SEXTANT-2456
++        map.put(0x1FB37,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P0_1, Pos.P1_1, Pos.P1_1),
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P6_9, Pos.P1_2, Pos.P1_1)
++        });
++        // U+1FB38 '🬸' BLOCK SEXTANT-12456
++        map.put(0x1FB38,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P0_1, Pos.P1_1, Pos.P1_1),
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P1_2, Pos.P3_9),
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P6_9, Pos.P1_2, Pos.P1_1)
++        });
++        // U+1FB39 '🬹' BLOCK SEXTANT-3456
++        map.put(0x1FB39,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P3_9, Pos.P1_1, Pos.P1_1)
++        });
++        // U+1FB3A '🬺' BLOCK SEXTANT-13456
++        map.put(0x1FB3A,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P3_9, Pos.P1_1, Pos.P1_1),
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P1_2, Pos.P3_9)
++        });
++        // U+1FB3B '🬻' BLOCK SEXTANT-23456
++        map.put(0x1FB3B,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P3_9, Pos.P1_1, Pos.P1_1),
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P0_1, Pos.P1_1, Pos.P3_9)
++        });
++        // U+1FB3C '🬼' LOWER LEFT BLOCK DIAGONAL LOWER MIDDLE LEFT TO LOWER CENTRE
++        map.put(0x1FB3C,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P6_9, Pos.P1_2, Pos.P1_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P1_1, Pos.PMin, Pos.PMin)
++        });
++        // U+1FB3D '🬽' LOWER LEFT BLOCK DIAGONAL LOWER MIDDLE LEFT TO LOWER RIGHT
++        map.put(0x1FB3D,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P6_9, Pos.P1_1, Pos.P1_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P1_1, Pos.PMin, Pos.PMin)
++        });
++        // U+1FB3E '🬾' LOWER LEFT BLOCK DIAGONAL UPPER MIDDLE LEFT TO LOWER CENTRE
++        map.put(0x1FB3E,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P3_9, Pos.P1_2, Pos.P1_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P1_1, Pos.PMin, Pos.PMin)
++        });
++        // U+1FB3F '🬿' LOWER LEFT BLOCK DIAGONAL UPPER MIDDLE LEFT TO LOWER RIGHT
++        map.put(0x1FB3F,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P3_9, Pos.P1_1, Pos.P1_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P1_1, Pos.PMin, Pos.PMin)
++        });
++        // U+1FB40 '🭀' LOWER LEFT BLOCK DIAGONAL UPPER LEFT TO LOWER CENTRE
++        map.put(0x1FB40,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P0_1, Pos.P1_2, Pos.P1_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P1_1, Pos.PMin, Pos.PMin)
++        });
++        // U+1FB41 '🭁' LOWER RIGHT BLOCK DIAGONAL UPPER MIDDLE LEFT TO UPPER CENTRE
++        map.put(0x1FB41,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_2, Pos.P0_1, Pos.P1_1, Pos.P0_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_1, Pos.P1_1, Pos.P0_1, Pos.P1_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P3_9, Pos.PMin, Pos.PMin)
++        });
++        // U+1FB42 '🭂' LOWER RIGHT BLOCK DIAGONAL UPPER MIDDLE LEFT TO UPPER RIGHT
++        map.put(0x1FB42,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_1, Pos.P0_1, Pos.P1_1, Pos.P1_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P1_1, Pos.P0_1, Pos.P3_9)
++        });
++        // U+1FB43 '🭃' LOWER RIGHT BLOCK DIAGONAL LOWER MIDDLE LEFT TO UPPER CENTRE
++        map.put(0x1FB43,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_2, Pos.P0_1, Pos.P1_1, Pos.P0_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_1, Pos.P1_1, Pos.P0_1, Pos.P1_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P6_9, Pos.PMin, Pos.PMin)
++        });
++        // U+1FB44 '🭄' LOWER RIGHT BLOCK DIAGONAL LOWER MIDDLE LEFT TO UPPER RIGHT
++        map.put(0x1FB44,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_1, Pos.P0_1, Pos.P1_1, Pos.P1_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P1_1, Pos.P0_1, Pos.P6_9)
++        });
++        // U+1FB45 '🭅' LOWER RIGHT BLOCK DIAGONAL LOWER LEFT TO UPPER CENTRE
++        map.put(0x1FB45,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_2, Pos.P0_1, Pos.P1_1, Pos.P0_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_1, Pos.P1_1, Pos.P0_1, Pos.P1_1)
++        });
++        // U+1FB46 '🭆' LOWER RIGHT BLOCK DIAGONAL LOWER MIDDLE LEFT TO UPPER MIDDLE RIGHT
++        map.put(0x1FB46,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_1, Pos.P3_9, Pos.P1_1, Pos.P1_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P1_1, Pos.P0_1, Pos.P6_9)
++        });
++        // U+1FB47 '🭇' LOWER RIGHT BLOCK DIAGONAL LOWER CENTRE TO LOWER MIDDLE RIGHT
++        map.put(0x1FB47,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_1, Pos.P6_9, Pos.P1_1, Pos.P1_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_2, Pos.P1_1, Pos.PMin, Pos.PMin)
++        });
++        // U+1FB48 '🭈' LOWER RIGHT BLOCK DIAGONAL LOWER LEFT TO LOWER MIDDLE RIGHT
++        map.put(0x1FB48,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_1, Pos.P6_9, Pos.P1_1, Pos.P1_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P1_1, Pos.PMin, Pos.PMin)
++        });
++        // U+1FB49 '🭉' LOWER RIGHT BLOCK DIAGONAL LOWER CENTRE TO UPPER MIDDLE RIGHT
++        map.put(0x1FB49,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_1, Pos.P3_9, Pos.P1_1, Pos.P1_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_2, Pos.P1_1, Pos.PMin, Pos.PMin)
++        });
++        // U+1FB4A '🭊' LOWER RIGHT BLOCK DIAGONAL LOWER LEFT TO UPPER MIDDLE RIGHT
++        map.put(0x1FB4A,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_1, Pos.P3_9, Pos.P1_1, Pos.P1_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P1_1, Pos.PMin, Pos.PMin)
++        });
++        // U+1FB4B '🭋' LOWER RIGHT BLOCK DIAGONAL LOWER CENTRE TO UPPER RIGHT
++        map.put(0x1FB4B,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_1, Pos.P0_1, Pos.P1_1, Pos.P1_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_2, Pos.P1_1, Pos.PMin, Pos.PMin)
++        });
++        // U+1FB4C '🭌' LOWER LEFT BLOCK DIAGONAL UPPER CENTRE TO UPPER MIDDLE RIGHT
++        map.put(0x1FB4C,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P0_1, Pos.P1_2, Pos.P0_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_1, Pos.P3_9, Pos.P1_1, Pos.P1_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P1_1, Pos.PMin, Pos.PMin)
++        });
++        // U+1FB4D '🭍' LOWER LEFT BLOCK DIAGONAL UPPER LEFT TO UPPER MIDDLE RIGHT
++        map.put(0x1FB4D,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P0_1, Pos.P1_1, Pos.P3_9),
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_1, Pos.P1_1, Pos.P0_1, Pos.P1_1)
++        });
++        // U+1FB4E '🭎' LOWER LEFT BLOCK DIAGONAL UPPER CENTRE TO LOWER MIDDLE RIGHT
++        map.put(0x1FB4E,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P0_1, Pos.P1_2, Pos.P0_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_1, Pos.P6_9, Pos.P1_1, Pos.P1_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P1_1, Pos.PMin, Pos.PMin)
++        });
++        // U+1FB4F '🭏' LOWER LEFT BLOCK DIAGONAL UPPER LEFT TO LOWER MIDDLE RIGHT
++        map.put(0x1FB4F,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P0_1, Pos.P1_1, Pos.P6_9),
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_1, Pos.P1_1, Pos.P0_1, Pos.P1_1)
++        });
++        // U+1FB50 '🭐' LOWER LEFT BLOCK DIAGONAL UPPER CENTRE TO LOWER RIGHT
++        map.put(0x1FB50,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P0_1, Pos.P1_2, Pos.P0_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_1, Pos.P1_1, Pos.P0_1, Pos.P1_1)
++        });
++        // U+1FB51 '🭑' LOWER LEFT BLOCK DIAGONAL UPPER MIDDLE LEFT TO LOWER MIDDLE RIGHT
++        map.put(0x1FB51,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P3_9, Pos.P1_1, Pos.P6_9),
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_1, Pos.P1_1, Pos.P0_1, Pos.P1_1)
++        });
++        // U+1FB52 '🭒' UPPER RIGHT BLOCK DIAGONAL LOWER MIDDLE LEFT TO LOWER CENTRE
++        map.put(0x1FB52,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P0_1, Pos.P1_1, Pos.P0_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_1, Pos.P1_1, Pos.P1_2, Pos.P1_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P6_9, Pos.PMin, Pos.PMin)
++        });
++        // U+1FB53 '🭓' UPPER RIGHT BLOCK DIAGONAL LOWER MIDDLE LEFT TO LOWER RIGHT
++        map.put(0x1FB53,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P0_1, Pos.P1_1, Pos.P0_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_1, Pos.P1_1, Pos.P0_1, Pos.P6_9)
++        });
++        // U+1FB54 '🭔' UPPER RIGHT BLOCK DIAGONAL UPPER MIDDLE LEFT TO LOWER CENTRE
++        map.put(0x1FB54,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P0_1, Pos.P1_1, Pos.P0_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_1, Pos.P1_1, Pos.P1_2, Pos.P1_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P3_9, Pos.PMin, Pos.PMin)
++        });
++        // U+1FB55 '🭕' UPPER RIGHT BLOCK DIAGONAL UPPER MIDDLE LEFT TO LOWER RIGHT
++        map.put(0x1FB55,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P0_1, Pos.P1_1, Pos.P0_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_1, Pos.P1_1, Pos.P0_1, Pos.P3_9)
++        });
++        // U+1FB56 '🭖' UPPER RIGHT BLOCK DIAGONAL UPPER LEFT TO LOWER CENTRE
++        map.put(0x1FB56,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P0_1, Pos.P1_1, Pos.P0_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_1, Pos.P1_1, Pos.P1_2, Pos.P1_1)
++        });
++        // U+1FB57 '🭗' UPPER LEFT BLOCK DIAGONAL UPPER MIDDLE LEFT TO UPPER CENTRE
++        map.put(0x1FB57,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P0_1, Pos.P1_2, Pos.P0_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P3_9, Pos.PMin, Pos.PMin)
++        });
++        // U+1FB58 '🭘' UPPER LEFT BLOCK DIAGONAL UPPER MIDDLE LEFT TO UPPER RIGHT
++        map.put(0x1FB58,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P0_1, Pos.P1_1, Pos.P0_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P3_9, Pos.PMin, Pos.PMin)
++        });
++        // U+1FB59 '🭙' UPPER LEFT BLOCK DIAGONAL LOWER MIDDLE LEFT TO UPPER CENTRE
++        map.put(0x1FB59,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P0_1, Pos.P1_2, Pos.P0_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P6_9, Pos.PMin, Pos.PMin)
++        });
++        // U+1FB5A '🭚' UPPER LEFT BLOCK DIAGONAL LOWER MIDDLE LEFT TO UPPER RIGHT
++        map.put(0x1FB5A,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P0_1, Pos.P1_1, Pos.P0_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P6_9, Pos.PMin, Pos.PMin)
++        });
++        // U+1FB5B '🭛' UPPER LEFT BLOCK DIAGONAL LOWER LEFT TO UPPER CENTRE
++        map.put(0x1FB5B,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P0_1, Pos.P1_2, Pos.P0_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P1_1, Pos.PMin, Pos.PMin)
++        });
++        // U+1FB5C '🭜' UPPER LEFT BLOCK DIAGONAL LOWER MIDDLE LEFT TO UPPER MIDDLE RIGHT
++        map.put(0x1FB5C,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P0_1, Pos.P1_1, Pos.P0_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_1, Pos.P3_9, Pos.P0_1, Pos.P6_9)
++        });
++        // U+1FB5D '🭝' UPPER LEFT BLOCK DIAGONAL LOWER CENTRE TO LOWER MIDDLE RIGHT
++        map.put(0x1FB5D,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P0_1, Pos.P1_1, Pos.P0_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_1, Pos.P6_9, Pos.P1_2, Pos.P1_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P1_1, Pos.PMin, Pos.PMin)
++        });
++        // U+1FB5E '🭞' UPPER LEFT BLOCK DIAGONAL LOWER LEFT TO LOWER MIDDLE RIGHT
++        map.put(0x1FB5E,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P0_1, Pos.P1_1, Pos.P0_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_1, Pos.P6_9, Pos.P0_1, Pos.P1_1)
++        });
++        // U+1FB5F '🭟' UPPER LEFT BLOCK DIAGONAL LOWER CENTRE TO UPPER MIDDLE RIGHT
++        map.put(0x1FB5F,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P0_1, Pos.P1_1, Pos.P0_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_1, Pos.P3_9, Pos.P1_2, Pos.P1_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P1_1, Pos.PMin, Pos.PMin)
++        });
++        // U+1FB60 '🭠' UPPER LEFT BLOCK DIAGONAL LOWER LEFT TO UPPER MIDDLE RIGHT
++        map.put(0x1FB60,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P0_1, Pos.P1_1, Pos.P0_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_1, Pos.P3_9, Pos.P0_1, Pos.P1_1)
++        });
++        // U+1FB61 '🭡' UPPER LEFT BLOCK DIAGONAL LOWER CENTRE TO UPPER RIGHT
++        map.put(0x1FB61,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P0_1, Pos.P1_1, Pos.P0_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_2, Pos.P1_1, Pos.P0_1, Pos.P1_1)
++        });
++        // U+1FB62 '🭢' UPPER RIGHT BLOCK DIAGONAL UPPER CENTRE TO UPPER MIDDLE RIGHT
++        map.put(0x1FB62,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_2, Pos.P0_1, Pos.P1_1, Pos.P0_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_1, Pos.P3_9, Pos.PMin, Pos.PMin)
++        });
++        // U+1FB63 '🭣' UPPER RIGHT BLOCK DIAGONAL UPPER LEFT TO UPPER MIDDLE RIGHT
++        map.put(0x1FB63,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P0_1, Pos.P1_1, Pos.P0_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_1, Pos.P3_9, Pos.PMin, Pos.PMin)
++        });
++        // U+1FB64 '🭤' UPPER RIGHT BLOCK DIAGONAL UPPER CENTRE TO LOWER MIDDLE RIGHT
++        map.put(0x1FB64,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_2, Pos.P0_1, Pos.P1_1, Pos.P0_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_1, Pos.P6_9, Pos.PMin, Pos.PMin)
++        });
++        // U+1FB65 '🭥' UPPER RIGHT BLOCK DIAGONAL UPPER LEFT TO LOWER MIDDLE RIGHT
++        map.put(0x1FB65,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P0_1, Pos.P1_1, Pos.P0_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_1, Pos.P6_9, Pos.PMin, Pos.PMin)
++        });
++        // U+1FB66 '🭦' UPPER RIGHT BLOCK DIAGONAL UPPER CENTRE TO LOWER RIGHT
++        map.put(0x1FB66,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_2, Pos.P0_1, Pos.P1_1, Pos.P0_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_1, Pos.P1_1, Pos.PMin, Pos.PMin)
++        });
++        // U+1FB67 '🭧' UPPER RIGHT BLOCK DIAGONAL UPPER MIDDLE LEFT TO LOWER MIDDLE RIGHT
++        map.put(0x1FB67,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P0_1, Pos.P1_1, Pos.P0_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_1, Pos.P6_9, Pos.P0_1, Pos.P3_9)
++        });
++        // U+1FB68 '🭨' UPPER AND RIGHT AND LOWER TRIANGULAR THREE QUARTERS BLOCK
++        map.put(0x1FB68,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P0_1, Pos.P1_1, Pos.P0_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_1, Pos.P1_1, Pos.P0_1, Pos.P1_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_2, Pos.P1_2, Pos.PMin, Pos.PMin)
++        });
++        // U+1FB69 '🭩' LEFT AND LOWER AND RIGHT TRIANGULAR THREE QUARTERS BLOCK
++        map.put(0x1FB69,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P0_1, Pos.P0_1, Pos.P1_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_1, Pos.P1_1, Pos.P1_1, Pos.P0_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_2, Pos.P1_2, Pos.PMin, Pos.PMin)
++        });
++        // U+1FB6A '🭪' UPPER AND LEFT AND LOWER TRIANGULAR THREE QUARTERS BLOCK
++        map.put(0x1FB6A,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_1, Pos.P0_1, Pos.P0_1, Pos.P0_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P1_1, Pos.P1_1, Pos.P1_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_2, Pos.P1_2, Pos.PMin, Pos.PMin)
++        });
++        // U+1FB6B '🭫' LEFT AND UPPER AND RIGHT TRIANGULAR THREE QUARTERS BLOCK
++        map.put(0x1FB6B,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P1_1, Pos.P0_1, Pos.P0_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_1, Pos.P0_1, Pos.P1_1, Pos.P1_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_2, Pos.P1_2, Pos.PMin, Pos.PMin)
++        });
++        // U+1FB6C '🭬' LEFT TRIANGULAR ONE QUARTER BLOCK
++        map.put(0x1FB6C,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P0_1, Pos.P1_2, Pos.P1_2),
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P1_1, Pos.PMin, Pos.PMin)
++        });
++        // U+1FB6D '🭭' UPPER TRIANGULAR ONE QUARTER BLOCK
++        map.put(0x1FB6D,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P0_1, Pos.P1_1, Pos.P0_1),
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_2, Pos.P1_2, Pos.PMin, Pos.PMin)
++        });
++        // U+1FB6E '🭮' RIGHT TRIANGULAR ONE QUARTER BLOCK
++        map.put(0x1FB6E,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_1, Pos.P0_1, Pos.P1_2, Pos.P1_2),
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_1, Pos.P1_1, Pos.PMin, Pos.PMin)
++        });
++        // U+1FB6F '🭯' LOWER TRIANGULAR ONE QUARTER BLOCK
++        map.put(0x1FB6F,
++            new Instruction[]{
++            new Instruction(Shape.ClosedFilledPath, Pos.P0_1, Pos.P1_1, Pos.P1_2, Pos.P1_2),
++            new Instruction(Shape.ClosedFilledPath, Pos.P1_1, Pos.P1_1, Pos.PMin, Pos.PMin)
++        });
++        // U+1FB70 '🭰' VERTICAL ONE EIGHTH BLOCK-2
++        map.put(0x1FB70,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P1_8, Pos.P0_1, Pos.P1_4, Pos.P1_1)
++        });
++        // U+1FB71 '🭱' VERTICAL ONE EIGHTH BLOCK-3
++        map.put(0x1FB71,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P1_4, Pos.P0_1, Pos.P3_8, Pos.P1_1)
++        });
++        // U+1FB72 '🭲' VERTICAL ONE EIGHTH BLOCK-4
++        map.put(0x1FB72,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P3_8, Pos.P0_1, Pos.P1_2, Pos.P1_1)
++        });
++        // U+1FB73 '🭳' VERTICAL ONE EIGHTH BLOCK-5
++        map.put(0x1FB73,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P0_1, Pos.P5_8, Pos.P1_1)
++        });
++        // U+1FB74 '🭴' VERTICAL ONE EIGHTH BLOCK-6
++        map.put(0x1FB74,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P5_8, Pos.P0_1, Pos.P3_4, Pos.P1_1)
++        });
++        // U+1FB75 '🭵' VERTICAL ONE EIGHTH BLOCK-7
++        map.put(0x1FB75,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P3_4, Pos.P0_1, Pos.P7_8, Pos.P1_1)
++        });
++        // U+1FB76 '🭶' HORIZONTAL ONE EIGHTH BLOCK-2
++        map.put(0x1FB76,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P1_8, Pos.P1_1, Pos.P1_4)
++        });
++        // U+1FB77 '🭷' HORIZONTAL ONE EIGHTH BLOCK-3
++        map.put(0x1FB77,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P1_4, Pos.P1_1, Pos.P3_8)
++        });
++        // U+1FB78 '🭸' HORIZONTAL ONE EIGHTH BLOCK-4
++        map.put(0x1FB78,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P3_8, Pos.P1_1, Pos.P1_2)
++        });
++        // U+1FB79 '🭹' HORIZONTAL ONE EIGHTH BLOCK-5
++        map.put(0x1FB79,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P1_2, Pos.P1_1, Pos.P5_8)
++        });
++        // U+1FB7A '🭺' HORIZONTAL ONE EIGHTH BLOCK-6
++        map.put(0x1FB7A,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P5_8, Pos.P1_1, Pos.P3_4)
++        });
++        // U+1FB7B '🭻' HORIZONTAL ONE EIGHTH BLOCK-7
++        map.put(0x1FB7B,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P3_4, Pos.P1_1, Pos.P7_8)
++        });
++        // U+1FB7C '🭼' LEFT AND LOWER ONE EIGHTH BLOCK
++        map.put(0x1FB7C,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P1_8, Pos.P1_1),
++            new Instruction(Shape.Filled100, Pos.P1_8, Pos.P7_8, Pos.P1_1, Pos.P1_1)
++        });
++        // U+1FB7D '🭽' LEFT AND UPPER ONE EIGHTH BLOCK
++        map.put(0x1FB7D,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P1_8, Pos.P1_1),
++            new Instruction(Shape.Filled100, Pos.P1_8, Pos.P0_1, Pos.P1_1, Pos.P1_8)
++        });
++        // U+1FB7E '🭾' RIGHT AND UPPER ONE EIGHTH BLOCK
++        map.put(0x1FB7E,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P7_8, Pos.P0_1, Pos.P1_1, Pos.P1_1),
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P7_8, Pos.P1_8)
++        });
++        // U+1FB7F '🭿' RIGHT AND LOWER ONE EIGHTH BLOCK
++        map.put(0x1FB7F,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P7_8, Pos.P0_1, Pos.P1_1, Pos.P1_1),
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P7_8, Pos.P7_8, Pos.P1_1)
++        });
++        // U+1FB80 '🮀' UPPER AND LOWER ONE EIGHTH BLOCK
++        map.put(0x1FB80,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P1_1, Pos.P1_8),
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P7_8, Pos.P1_1, Pos.P1_1)
++        });
++        // U+1FB81 '🮁' HORIZONTAL ONE EIGHTH BLOCK-1358
++        map.put(0x1FB81,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P1_1, Pos.P1_8),
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P1_4, Pos.P1_1, Pos.P3_8),
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P1_2, Pos.P1_1, Pos.P5_8),
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P7_8, Pos.P1_1, Pos.P1_1)
++        });
++        // U+1FB82 '🮂' UPPER ONE QUARTER BLOCK
++        map.put(0x1FB82,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P1_1, Pos.P1_4)
++        });
++        // U+1FB83 '🮃' UPPER THREE EIGHTHS BLOCK
++        map.put(0x1FB83,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P1_1, Pos.P3_8)
++        });
++        // U+1FB84 '🮄' UPPER FIVE EIGHTHS BLOCK
++        map.put(0x1FB84,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P1_1, Pos.P5_8)
++        });
++        // U+1FB85 '🮅' UPPER THREE QUARTERS BLOCK
++        map.put(0x1FB85,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P1_1, Pos.P3_4)
++        });
++        // U+1FB86 '🮆' UPPER SEVEN EIGHTHS BLOCK
++        map.put(0x1FB86,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P1_1, Pos.P7_8)
++        });
++        // U+1FB87 '🮇' RIGHT ONE QUARTER BLOCK
++        map.put(0x1FB87,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P3_4, Pos.P0_1, Pos.P1_1, Pos.P1_1)
++        });
++        // U+1FB88 '🮈' RIGHT THREE EIGHTHS BLOCK
++        map.put(0x1FB88,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P5_8, Pos.P0_1, Pos.P1_1, Pos.P1_1)
++        });
++        // U+1FB89 '🮉' RIGHT FIVE EIGHTHS BLOCK
++        map.put(0x1FB89,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P3_8, Pos.P0_1, Pos.P1_1, Pos.P1_1)
++        });
++        // U+1FB8A '🮊' RIGHT THREE QUARTERS BLOCK
++        map.put(0x1FB8A,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P1_4, Pos.P0_1, Pos.P1_1, Pos.P1_1)
++        });
++        // U+1FB8B '🮋' RIGHT SEVEN EIGHTHS BLOCK
++        map.put(0x1FB8B,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P1_8, Pos.P0_1, Pos.P1_1, Pos.P1_1)
++        });
++        // U+1FB8C '🮌' LEFT HALF MEDIUM SHADE
++        map.put(0x1FB8C,
++            new Instruction[]{
++            new Instruction(Shape.Filled050, Pos.P0_1, Pos.P0_1, Pos.P1_2, Pos.P1_1)
++        });
++        // U+1FB8D '🮍' RIGHT HALF MEDIUM SHADE
++        map.put(0x1FB8D,
++            new Instruction[]{
++            new Instruction(Shape.Filled050, Pos.P1_2, Pos.P0_1, Pos.P1_1, Pos.P1_1)
++        });
++        // U+1FB8E '🮎' UPPER HALF MEDIUM SHADE
++        map.put(0x1FB8E,
++            new Instruction[]{
++            new Instruction(Shape.Filled050, Pos.P0_1, Pos.P0_1, Pos.P1_1, Pos.P1_2)
++        });
++        // U+1FB8F '🮏' LOWER HALF MEDIUM SHADE
++        map.put(0x1FB8F,
++            new Instruction[]{
++            new Instruction(Shape.Filled050, Pos.P0_1, Pos.P1_2, Pos.P1_1, Pos.P1_1)
++        });
++        // U+1FB90 '🮐' INVERSE MEDIUM SHADE
++        map.put(0x1FB90,
++            new Instruction[]{
++            new Instruction(Shape.Invert050, Pos.P0_1, Pos.P0_1, Pos.P1_1, Pos.P1_1)
++        });
++        // U+1FB91 '🮑' UPPER HALF BLOCK AND LOWER HALF INVERSE MEDIUM SHADE
++        map.put(0x1FB91,
++            new Instruction[]{
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P0_1, Pos.P1_1, Pos.P1_2),
++            new Instruction(Shape.Invert050, Pos.P0_1, Pos.P1_2, Pos.P1_1, Pos.P1_1)
++        });
++        // U+1FB92 '🮒' UPPER HALF INVERSE MEDIUM SHADE AND LOWER HALF BLOCK
++        map.put(0x1FB92,
++            new Instruction[]{
++            new Instruction(Shape.Invert050, Pos.P0_1, Pos.P0_1, Pos.P1_1, Pos.P1_2),
++            new Instruction(Shape.Filled100, Pos.P0_1, Pos.P1_2, Pos.P1_1, Pos.P1_1)
++        });
++        // U+1FB94 '🮔' LEFT HALF INVERSE MEDIUM SHADE AND RIGHT HALF BLOCK
++        map.put(0x1FB94,
++            new Instruction[]{
++            new Instruction(Shape.Invert050, Pos.P0_1, Pos.P0_1, Pos.P1_2, Pos.P1_1),
++            new Instruction(Shape.Filled100, Pos.P1_2, Pos.P0_1, Pos.P1_1, Pos.P1_1)
++        });
++    }
++}
+\ No newline at end of file
+diff --git a/terminal-view/src/main/java/com/termux/view/BuiltinGlyphRenderer.java b/terminal-view/src/main/java/com/termux/view/BuiltinGlyphRenderer.java
+new file mode 100644
+--- /dev/null
++++ b/terminal-view/src/main/java/com/termux/view/BuiltinGlyphRenderer.java
+@@ -0,0 +1,115 @@
++package com.termux.view;
++
++import android.graphics.*;
++import com.termux.view.BuiltinGlyphData.Instruction;
++import com.termux.view.BuiltinGlyphData.Pos;
++import com.termux.view.BuiltinGlyphData.Shape;
++
++/** Shared Canvas interpreter for all built-in glyphs. Background and cursor remain caller-owned. */
++final class BuiltinGlyphRenderer {
++    private final Paint paint = new Paint();
++    private final Path path = new Path();
++    private final Shader[] shades = new Shader[4];
++    private int tint;
++    private ColorFilter tintFilter;
++
++    boolean draw(Canvas canvas, int codePoint, float left, float top, float right, float bottom,
++                 int textSize, int color, boolean bold) {
++        Instruction[] instructions = BuiltinGlyphData.get(codePoint);
++        if (instructions == null) return false;
++        float width = right-left, height = bottom-top;
++        boolean box = codePoint >= 0x2500 && codePoint <= 0x257f;
++        float thin = Math.min(Math.max(1, Math.round(textSize/16f)) * (box && bold ? 1.5f : 1f), Math.min(width,height)/5f);
++        int save = canvas.save();
++        try {
++            canvas.clipRect(left,top,right,bottom);
++            paint.setColor(color);
++            paint.setStrokeCap(Paint.Cap.BUTT);
++            paint.setStrokeJoin(Paint.Join.MITER);
++            path.reset();
++            boolean pathStarted = false;
++            for (Instruction i : instructions) {
++                float x1=left+i.x1.resolve(width,thin), y1=top+i.y1.resolve(height,thin);
++                float x2=left+i.x2.resolve(width,thin), y2=top+i.y2.resolve(height,thin);
++                float stroke=i.shape==Shape.HeavyLine ? thin*2 : thin;
++                paint.setShader(null); paint.setColorFilter(null);
++                paint.setStyle(Paint.Style.FILL);
++                paint.setAntiAlias(false);
++                paint.setStrokeWidth(stroke);
++                switch (i.shape) {
++                    case Filled025: case Filled050: case Filled075: case Invert050:
++                        paint.setShader(shade(i.shape));
++                        if (tintFilter==null || tint!=color) {tint=color;tintFilter=new PorterDuffColorFilter(color,PorterDuff.Mode.SRC_IN);}
++                        paint.setColorFilter(tintFilter);
++                        canvas.drawRect(x1,y1,x2,y2,paint);
++                        break;
++                    case Filled100:
++                        canvas.drawRect(x1,y1,x2,y2,paint);
++                        break;
++                    case LightLine: case HeavyLine:
++                        if (x1==x2) {
++                            float x=left+Math.round(x1-left-stroke/2)+stroke/2;
++                            canvas.drawRect(x-stroke/2,Math.min(y1,y2),x+stroke/2,Math.max(y1,y2),paint);
++                        } else if (y1==y2) {
++                            float y=top+Math.round(y1-top-stroke/2)+stroke/2;
++                            canvas.drawRect(Math.min(x1,x2),y-stroke/2,Math.max(x1,x2),y+stroke/2,paint);
++                        } else {
++                            paint.setAntiAlias(true);canvas.drawLine(x1,y1,x2,y2,paint);
++                        }
++                        break;
++                    case EmptyRect: case RoundRect:
++                        paint.setStyle(Paint.Style.STROKE);
++                        if (i.shape==Shape.RoundRect) {
++                            paint.setAntiAlias(true);
++                            float radius=Math.min(thin*5,Math.min(width,height)/2);
++                            canvas.drawRoundRect(x1,y1,x2,y2,radius,radius,paint);
++                        } else canvas.drawRect(x1,y1,x2,y2,paint);
++                        break;
++                    case FilledEllipsis: case EmptyEllipsis:
++                        paint.setAntiAlias(true);
++                        if(i.shape==Shape.EmptyEllipsis)paint.setStyle(Paint.Style.STROKE);
++                        float rx=i.x2.resolve(width,thin), ry=i.y2.resolve(height,thin);
++                        canvas.drawOval(x1-rx,y1-ry,x1+rx,y1+ry,paint);
++                        break;
++                    case ClosedFilledPath: case OpenLinePath:
++                        if(i.x1!=Pos.PMin) {
++                            if(!pathStarted){path.moveTo(x1,y1);pathStarted=true;}else path.lineTo(x1,y1);
++                        }
++                        if(i.x2!=Pos.PMin) {
++                            if(!pathStarted){path.moveTo(x2,y2);pathStarted=true;}else path.lineTo(x2,y2);
++                        }
++                        break;
++                }
++            }
++            if(pathStarted) {
++                paint.setShader(null);paint.setColorFilter(null);
++                paint.setAntiAlias(true);paint.setStrokeWidth(thin);
++                if(instructions[0].shape==Shape.ClosedFilledPath){path.close();paint.setStyle(Paint.Style.FILL);}
++                else paint.setStyle(Paint.Style.STROKE);
++                canvas.drawPath(path,paint);
++            }
++            return true;
++        } finally {
++            // Never leave a previous glyph's shader or clipping on subsequent draws.
++            paint.setShader(null);paint.setColorFilter(null);
++            canvas.restoreToCount(save);
++        }
++    }
++
++    /** Repeating 2x2 Bayer tiles share the terminal coordinate origin, including partial cells. */
++    private Shader shade(Shape shape) {
++        int index=shape==Shape.Filled025?0:shape==Shape.Filled050?1:shape==Shape.Filled075?2:3;
++        if(shades[index]==null) {
++            Bitmap tile=Bitmap.createBitmap(2,2,Bitmap.Config.ARGB_8888);
++            int[] ranks={0,2,3,1};
++            int density=index==3?2:index+1;
++            for(int n=0;n<4;n++) {
++                boolean filled=ranks[n]<density;
++                if(index==3)filled=!filled;
++                tile.setPixel(n%2,n/2,filled?Color.WHITE:Color.TRANSPARENT);
++            }
++            shades[index]=new BitmapShader(tile,Shader.TileMode.REPEAT,Shader.TileMode.REPEAT);
++        }
++        return shades[index];
++    }
++}
+diff --git a/terminal-view/src/main/java/com/termux/view/GestureAndScaleRecognizer.java b/terminal-view/src/main/java/com/termux/view/GestureAndScaleRecognizer.java
+--- a/terminal-view/src/main/java/com/termux/view/GestureAndScaleRecognizer.java
++++ b/terminal-view/src/main/java/com/termux/view/GestureAndScaleRecognizer.java
+@@ -105,6 +105,10 @@
+         }
+     }
+ 
++    void setLongPressEnabled(boolean enabled) {
++        mGestureDetector.setIsLongpressEnabled(enabled);
++    }
++
+     public boolean isInProgress() {
+         return mScaleDetector.isInProgress();
+     }
+diff --git a/terminal-view/src/main/java/com/termux/view/GestureDragState.java b/terminal-view/src/main/java/com/termux/view/GestureDragState.java
+new file mode 100644
+--- /dev/null
++++ b/terminal-view/src/main/java/com/termux/view/GestureDragState.java
+@@ -0,0 +1,51 @@
++package com.termux.view;
++
++/** Single-finger arbitration without Android timers or terminal processes. */
++public final class GestureDragState {
++    public interface Output { void mouse(float x, float y, boolean pressed, boolean moved); }
++    private enum Mode { IDLE, PENDING, DRAG, SCROLL, MULTI }
++    private Mode mode = Mode.IDLE;
++    private final float slop2, doubleSlop2;
++    private final long longTimeout, doubleTimeout;
++    private final Output output;
++    private float sx, sy, x, y, lastX, lastY;
++    private long downTime, lastUp;
++    private boolean chain, moved;
++    public GestureDragState(float slop, float doubleSlop, long longTimeout, long doubleTimeout, Output output) {
++        slop2=slop*slop; doubleSlop2=doubleSlop*doubleSlop;
++        this.longTimeout=longTimeout; this.doubleTimeout=doubleTimeout; this.output=output;
++    }
++    private static float distance(float x,float y,float a,float b) { return (x-a)*(x-a)+(y-b)*(y-b); }
++    public void down(float x,float y,long time) {
++        boolean next=chain && time>=lastUp && time-lastUp<=doubleTimeout && distance(x,y,lastX,lastY)<=doubleSlop2;
++        release(); sx=this.x=x; sy=this.y=y; downTime=time; moved=false; chain=false;
++        mode=next ? Mode.DRAG : Mode.PENDING;
++        if(next) output.mouse(x,y,true,false);
++    }
++    public void longPress(long time) {
++        if(mode==Mode.PENDING && time-downTime>=longTimeout) {
++            mode=Mode.DRAG; output.mouse(sx,sy,true,false);
++        }
++    }
++    public void move(float x,float y) {
++        update(x,y);
++        if(mode==Mode.DRAG) output.mouse(x,y,true,true);
++    }
++    private void update(float x,float y) {
++        this.x=x; this.y=y;
++        if(distance(x,y,sx,sy)>slop2) moved=true;
++        if(mode==Mode.PENDING && moved) mode=Mode.SCROLL;
++    }
++    public void up(float x,float y,long time) {
++        update(x,y);
++        boolean click=!moved && (mode==Mode.PENDING || (mode==Mode.DRAG && time-downTime<longTimeout));
++        if(mode==Mode.PENDING) { output.mouse(x,y,true,false); output.mouse(x,y,false,false); }
++        else release();
++        chain=click; lastUp=time; lastX=sx; lastY=sy;
++        if(mode!=Mode.SCROLL) mode=Mode.IDLE;
++    }
++    public void multi() { release(); chain=false; mode=Mode.MULTI; }
++    public void cancel() { release(); chain=false; mode=Mode.IDLE; }
++    private void release() { if(mode==Mode.DRAG) output.mouse(x,y,false,false); }
++    public boolean isScrolling() { return mode==Mode.SCROLL; }
++}
+diff --git a/terminal-view/src/main/java/com/termux/view/GlyphFit.java b/terminal-view/src/main/java/com/termux/view/GlyphFit.java
+new file mode 100644
+--- /dev/null
++++ b/terminal-view/src/main/java/com/termux/view/GlyphFit.java
+@@ -0,0 +1,10 @@
++package com.termux.view;
++
++/** Geometry only, before the optional viewport transform. */
++final class GlyphFit {
++    static float scale(float cellWidth, float cellHeight, float glyphWidth, float glyphHeight) {
++        float scale = Math.min(1f, cellWidth / glyphWidth);
++        if (glyphHeight > 0) scale = Math.min(scale, cellHeight / glyphHeight);
++        return scale;
++    }
++}
+diff --git a/terminal-view/src/main/java/com/termux/view/TerminalRenderer.java b/terminal-view/src/main/java/com/termux/view/TerminalRenderer.java
+--- a/terminal-view/src/main/java/com/termux/view/TerminalRenderer.java
++++ b/terminal-view/src/main/java/com/termux/view/TerminalRenderer.java
+@@ -3,6 +3,7 @@
+ import android.graphics.Canvas;
+ import android.graphics.Paint;
+ import android.graphics.PorterDuff;
++import android.graphics.Rect;
+ import android.graphics.Typeface;
+ 
+ import com.termux.terminal.TerminalBuffer;
+@@ -18,9 +19,15 @@
+  */
+ public final class TerminalRenderer {
+ 
++    public boolean customBackground = false;
++
+     final int mTextSize;
+     final Typeface mTypeface;
+     private final Paint mTextPaint = new Paint();
++    private final Paint mBackgroundPaint = new Paint();
++    private final Paint mMeasurePaint = new Paint();
++    private final Rect mGlyphBounds = new Rect();
++    private final BuiltinGlyphRenderer mBuiltinGlyphRenderer = new BuiltinGlyphRenderer();
+ 
+     /** The width of a single mono spaced character obtained by {@link Paint#measureText(String)} on a single 'X'. */
+     final float mFontWidth;
+@@ -40,6 +47,7 @@
+         mTextPaint.setTypeface(typeface);
+         mTextPaint.setAntiAlias(true);
+         mTextPaint.setTextSize(textSize);
++        mMeasurePaint.set(mTextPaint);
+ 
+         mFontLineSpacing = (int) Math.ceil(mTextPaint.getFontSpacing());
+         mFontAscent = (int) Math.ceil(mTextPaint.ascent());
+@@ -56,6 +64,33 @@
+     /** Render the terminal to a canvas with at a specified row scroll, and an optional rectangular selection. */
+     public final void render(TerminalEmulator mEmulator, Canvas canvas, int topRow,
+                              int selectionY1, int selectionY2, int selectionX1, int selectionX2) {
++        render(mEmulator, canvas, topRow, selectionY1, selectionY2, selectionX1, selectionX2,
++            canvas.getWidth(), canvas.getHeight(), false);
++    }
++
++    public final void render(TerminalEmulator mEmulator, Canvas canvas, int topRow,
++                             int selectionY1, int selectionY2, int selectionX1, int selectionX2,
++                             int viewportWidth, int viewportHeight, boolean terminalFit) {
++        int save = canvas.save();
++        try {
++            // Fractional row boundaries must not blend with the backdrop between cells.
++            mBackgroundPaint.setAntiAlias(!terminalFit);
++            if (terminalFit && viewportWidth > 0 && viewportHeight > 0) {
++                canvas.clipRect(0, 0, viewportWidth, viewportHeight);
++                if (!customBackground)
++                    canvas.drawColor(mEmulator.mColors.mCurrentColors[TextStyle.COLOR_INDEX_BACKGROUND]);
++                canvas.scale(viewportWidth / (mEmulator.mColumns * mFontWidth),
++                    viewportHeight / (float) (mEmulator.mRows * mFontLineSpacing));
++                canvas.translate(0, -mFontLineSpacingAndAscent);
++            }
++            renderGrid(mEmulator, canvas, topRow, selectionY1, selectionY2, selectionX1, selectionX2);
++        } finally {
++            canvas.restoreToCount(save);
++        }
++    }
++
++    private void renderGrid(TerminalEmulator mEmulator, Canvas canvas, int topRow,
++                            int selectionY1, int selectionY2, int selectionX1, int selectionX2) {
+         final boolean reverseVideo = mEmulator.isReverseVideo();
+         final int endRow = topRow + mEmulator.mRows;
+         final int columns = mEmulator.mColumns;
+@@ -103,13 +138,20 @@
+                 final boolean insideSelection = column >= selx1 && column <= selx2;
+                 final long style = lineObject.getStyle(column);
+ 
+-                // Check if the measured text width for this code point is not the same as that expected by wcwidth().
+-                // This could happen for some fonts which are not truly monospace, or for more exotic characters such as
+-                // smileys which android font renders as wide.
+-                // If this is detected, we draw this code point scaled to match what wcwidth() expects.
+-                final float measuredCodePointWidth = (codePoint < asciiMeasures.length) ? asciiMeasures[codePoint] : mTextPaint.measureText(line,
+-                    currentCharIndex, charsForCodePoint);
+-                final boolean fontWidthMismatch = Math.abs(measuredCodePointWidth / mFontWidth - codePointWcWidth) > 0.01;
++                // Keep a base character and its combining marks together. Isolate non-ASCII and
++                // styled glyphs so fitting one fallback glyph cannot shrink adjacent characters.
++                int clusterEnd = currentCharIndex + charsForCodePoint;
++                while (clusterEnd < charsUsedInLine && WcWidth.width(line, clusterEnd) <= 0)
++                    clusterEnd += Character.isHighSurrogate(line[clusterEnd]) ? 2 : 1;
++                final int measureEffect = TextStyle.decodeEffect(style);
++                final boolean measureBold = (measureEffect & (TextStyle.CHARACTER_ATTRIBUTE_BOLD | TextStyle.CHARACTER_ATTRIBUTE_BLINK)) != 0;
++                final boolean measureItalic = (measureEffect & TextStyle.CHARACTER_ATTRIBUTE_ITALIC) != 0;
++                mMeasurePaint.setFakeBoldText(measureBold);
++                mMeasurePaint.setTextSkewX(measureItalic ? -0.35f : 0.f);
++                final boolean plainAscii = codePoint < asciiMeasures.length && clusterEnd == currentCharIndex + 1 && !measureBold && !measureItalic;
++                final float measuredCodePointWidth = plainAscii ? asciiMeasures[codePoint] :
++                    mMeasurePaint.measureText(line, currentCharIndex, clusterEnd - currentCharIndex);
++                final boolean fontWidthMismatch = !plainAscii || Math.abs(measuredCodePointWidth / mFontWidth - codePointWcWidth) > 0.01;
+ 
+                 if (style != lastRunStyle || insideCursor != lastRunInsideCursor || insideSelection != lastRunInsideSelection || fontWidthMismatch || lastRunFontWidthMismatch) {
+                     if (column == 0) {
+@@ -136,12 +178,7 @@
+                 }
+                 measuredWidthForRun += measuredCodePointWidth;
+                 column += codePointWcWidth;
+-                currentCharIndex += charsForCodePoint;
+-                while (currentCharIndex < charsUsedInLine && WcWidth.width(line, currentCharIndex) <= 0) {
+-                    // Eat combining chars so that they are treated as part of the last non-combining code point,
+-                    // instead of e.g. being considered inside the cursor in the next run.
+-                    currentCharIndex += Character.isHighSurrogate(line[currentCharIndex]) ? 2 : 1;
+-                }
++                currentCharIndex = clusterEnd;
+             }
+ 
+             final int columnWidthSinceLastRun = columns - lastRunStartColumn;
+@@ -162,6 +199,7 @@
+         int foreColor = TextStyle.decodeForeColor(textStyle);
+         final int effect = TextStyle.decodeEffect(textStyle);
+         int backColor = TextStyle.decodeBackColor(textStyle);
++        final boolean defaultBackground = backColor == TextStyle.COLOR_INDEX_BACKGROUND;
+         final boolean bold = (effect & (TextStyle.CHARACTER_ATTRIBUTE_BOLD | TextStyle.CHARACTER_ATTRIBUTE_BLINK)) != 0;
+         final boolean underline = (effect & TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE) != 0;
+         final boolean italic = (effect & TextStyle.CHARACTER_ATTRIBUTE_ITALIC) != 0;
+@@ -189,28 +227,18 @@
+         float left = startColumn * mFontWidth;
+         float right = left + runWidthColumns * mFontWidth;
+ 
+-        mes = mes / mFontWidth;
+-        boolean savedMatrix = false;
+-        if (Math.abs(mes - runWidthColumns) > 0.01) {
+-            canvas.save();
+-            canvas.scale(runWidthColumns / mes, 1.f);
+-            left *= mes / runWidthColumns;
+-            right *= mes / runWidthColumns;
+-            savedMatrix = true;
+-        }
+-
+-        if (backColor != palette[TextStyle.COLOR_INDEX_BACKGROUND]) {
++        if (customBackground ? (!defaultBackground || reverseVideoHere) : backColor != palette[TextStyle.COLOR_INDEX_BACKGROUND]) {
+             // Only draw non-default background.
+-            mTextPaint.setColor(backColor);
+-            canvas.drawRect(left, y - mFontLineSpacingAndAscent + mFontAscent, right, y, mTextPaint);
++            mBackgroundPaint.setColor(backColor);
++            canvas.drawRect(left, y - mFontLineSpacingAndAscent + mFontAscent, right, y, mBackgroundPaint);
+         }
+ 
+         if (cursor != 0) {
+             mTextPaint.setColor(cursor);
+             float cursorHeight = mFontLineSpacingAndAscent - mFontAscent;
+             if (cursorStyle == TerminalEmulator.TERMINAL_CURSOR_STYLE_UNDERLINE) cursorHeight /= 4.;
+-            else if (cursorStyle == TerminalEmulator.TERMINAL_CURSOR_STYLE_BAR) right -= ((right - left) * 3) / 4.;
+-            canvas.drawRect(left, y - cursorHeight, right, y, mTextPaint);
++            float cursorRight = cursorStyle == TerminalEmulator.TERMINAL_CURSOR_STYLE_BAR ? left + (right - left) / 4 : right;
++            canvas.drawRect(left, y - cursorHeight, cursorRight, y, mTextPaint);
+         }
+ 
+         if ((effect & TextStyle.CHARACTER_ATTRIBUTE_INVISIBLE) == 0) {
+@@ -227,16 +255,48 @@
+             }
+ 
+             mTextPaint.setFakeBoldText(bold);
+-            mTextPaint.setUnderlineText(underline);
++            mTextPaint.setUnderlineText(false);
+             mTextPaint.setTextSkewX(italic ? -0.35f : 0.f);
+-            mTextPaint.setStrikeThruText(strikeThrough);
++            mTextPaint.setStrikeThruText(false);
+             mTextPaint.setColor(foreColor);
+ 
+-            // The text alignment is the default Paint.Align.LEFT.
+-            canvas.drawTextRun(text, startCharIndex, runWidthChars, startCharIndex, runWidthChars, left, y - mFontLineSpacingAndAscent, false, mTextPaint);
+-        }
+-
+-        if (savedMatrix) canvas.restore();
++            final float baseline = y - mFontLineSpacingAndAscent;
++            final int codePoint = Character.codePointAt(text, startCharIndex, startCharIndex + runWidthChars);
++            final boolean builtin = runWidthChars == Character.charCount(codePoint) && BuiltinGlyphData.supports(codePoint);
++            final int save = canvas.save();
++            try {
++                float textX = left;
++                float textY = baseline;
++                if (builtin) {
++                    mBuiltinGlyphRenderer.draw(canvas, codePoint, left, y - mFontLineSpacing, right, y, mTextSize, foreColor, bold);
++                } else {
++                    mTextPaint.getTextBounds(text, startCharIndex, runWidthChars, mGlyphBounds);
++                    final float inkLeft = Math.min(0, mGlyphBounds.left);
++                    final float inkRight = Math.max(mes, mGlyphBounds.right);
++                    final float width = inkRight - inkLeft;
++                    if (width > right - left + mFontWidth * 0.01f) {
++                        final float scale = GlyphFit.scale(right - left, mFontLineSpacing, width, mGlyphBounds.height());
++                        // Clip only fitted glyphs; normal italic/combining overhang remains intact.
++                        canvas.clipRect(left, y - mFontLineSpacing, right, y);
++                        canvas.translate((left + right) / 2, y - mFontLineSpacing / 2f);
++                        canvas.scale(scale, scale);
++                        textX = -(inkLeft + inkRight) / 2;
++                        textY = -(mGlyphBounds.top + mGlyphBounds.bottom) / 2f;
++                    } else if (Math.abs(mes / mFontWidth - runWidthColumns) > 0.01) {
++                        // Narrow glyphs keep their design size and baseline; never stretch them.
++                        textX = (left + right - inkLeft - inkRight) / 2;
++                    }
++                }
++                if (!builtin) canvas.drawTextRun(text, startCharIndex, runWidthChars, startCharIndex, runWidthChars, textX, textY, false, mTextPaint);
++            } finally {
++                canvas.restoreToCount(save);
++            }
++            // Decorations belong to the cell grid, independently of glyph fitting.
++            mBackgroundPaint.setColor(foreColor);
++            final float thickness = Math.max(1f, mTextSize / 16f);
++            if (underline) canvas.drawRect(left, baseline + mTextSize / 12f, right, baseline + mTextSize / 12f + thickness, mBackgroundPaint);
++            if (strikeThrough) canvas.drawRect(left, baseline - mTextSize * 0.3f, right, baseline - mTextSize * 0.3f + thickness, mBackgroundPaint);
++        }
+     }
+ 
+     public float getFontWidth() {
+diff --git a/terminal-view/src/main/java/com/termux/view/TerminalView.java b/terminal-view/src/main/java/com/termux/view/TerminalView.java
+--- a/terminal-view/src/main/java/com/termux/view/TerminalView.java
++++ b/terminal-view/src/main/java/com/termux/view/TerminalView.java
+@@ -72,7 +72,14 @@
+ 
+     float mScaleFactor = 1.f;
+     final GestureAndScaleRecognizer mGestureRecognizer;
+-
++    private boolean mTerminalGestureDrag, mEnhancedTouch;
++    private final GestureDragState mDragState;
++    private final Handler mDragHandler = new Handler(Looper.getMainLooper());
++    private final Runnable mDragLongPress = this::handleDragLongPress;
++    private void handleDragLongPress() {
++        if (mEnhancedTouch && mEmulator != null && mEmulator.isMouseDragTrackingActive())
++            mDragState.longPress(SystemClock.uptimeMillis());
++    }
+     /** Keep track of where mouse touch event started which we report as mouse scroll. */
+     private int mMouseScrollStartX = -1, mMouseScrollStartY = -1;
+     /** Keep track of the time when a touch event leading to sending mouse scroll events started. */
+@@ -129,12 +136,21 @@
+ 
+     public TerminalView(Context context, AttributeSet attributes) { // NO_UCD (unused code)
+         super(context, attributes);
++        ViewConfiguration config = ViewConfiguration.get(context);
++        mDragState = new GestureDragState(config.getScaledTouchSlop(), config.getScaledDoubleTapSlop(),
++            ViewConfiguration.getLongPressTimeout(), ViewConfiguration.getDoubleTapTimeout(), (x,y,pressed,moved) -> {
++                if (mEmulator == null) return;
++                MotionEvent event = MotionEvent.obtain(0,0,MotionEvent.ACTION_MOVE,x,y,0);
++                try { sendMouseEventCode(event, moved ? TerminalEmulator.MOUSE_LEFT_BUTTON_MOVED : TerminalEmulator.MOUSE_LEFT_BUTTON, pressed); }
++                finally { event.recycle(); }
++            });
+         mGestureRecognizer = new GestureAndScaleRecognizer(context, new GestureAndScaleRecognizer.Listener() {
+ 
+             boolean scrolledWithFinger;
+ 
+             @Override
+             public boolean onUp(MotionEvent event) {
++                if (mEnhancedTouch) { mScrollRemainder = 0; return true; }
+                 mScrollRemainder = 0.0f;
+                 if (mEmulator != null && mEmulator.isMouseTrackingActive() && !event.isFromSource(InputDevice.SOURCE_MOUSE) && !isSelectingText() && !scrolledWithFinger) {
+                     // Quick event processing when mouse tracking is active - do not wait for check of double tapping
+@@ -149,6 +165,7 @@
+ 
+             @Override
+             public boolean onSingleTapUp(MotionEvent event) {
++                if (mEnhancedTouch) return true;
+                 if (mEmulator == null) return true;
+ 
+                 if (isSelectingText()) {
+@@ -162,6 +179,7 @@
+ 
+             @Override
+             public boolean onScroll(MotionEvent e, float distanceX, float distanceY) {
++                if (mEnhancedTouch && !mDragState.isScrolling()) return true;
+                 if (mEmulator == null) return true;
+                 if (mEmulator.isMouseTrackingActive() && e.isFromSource(InputDevice.SOURCE_MOUSE)) {
+                     // If moving with mouse pointer while pressing button, report that instead of scroll.
+@@ -172,8 +190,8 @@
+                 } else {
+                     scrolledWithFinger = true;
+                     distanceY += mScrollRemainder;
+-                    int deltaRows = (int) (distanceY / mRenderer.mFontLineSpacing);
+-                    mScrollRemainder = distanceY - deltaRows * mRenderer.mFontLineSpacing;
++                    int deltaRows = (int) (distanceY / getCellHeight());
++                    mScrollRemainder = distanceY - deltaRows * getCellHeight();
+                     doScroll(e, deltaRows);
+                 }
+                 return true;
+@@ -189,6 +207,7 @@
+ 
+             @Override
+             public boolean onFling(final MotionEvent e2, float velocityX, float velocityY) {
++                if (mEnhancedTouch && !mDragState.isScrolling()) return true;
+                 if (mEmulator == null) return true;
+                 // Do not start scrolling until last fling has been taken care of:
+                 if (!mScroller.isFinished()) return true;
+@@ -225,6 +244,7 @@
+ 
+             @Override
+             public boolean onDown(float x, float y) {
++                scrolledWithFinger = false;
+                 // Why is true not returned here?
+                 // https://developer.android.com/training/gestures/detector.html#detect-a-subset-of-supported-gestures
+                 // Although setting this to true still does not solve the following errors when long pressing in terminal view text area
+@@ -283,6 +303,8 @@
+      */
+     public boolean attachSession(TerminalSession session) {
+         if (session == mTermSession) return false;
++        cancelGestureDrag();
++        stopTextSelectionMode(true);
+         mTopRow = 0;
+ 
+         mTermSession = session;
+@@ -299,6 +321,7 @@
+ 
+     @Override
+     public InputConnection onCreateInputConnection(EditorInfo outAttrs) {
++        if (mClient == null || !mClient.isSoftKeyboardEnabled()) return null;
+         // Ensure that inputType is only set if TerminalView is selected view with the keyboard and
+         // an alternate view is not selected, like an EditText. This is necessary if an activity is
+         // initially started with the alternate view or if activity is returned to from another app
+@@ -508,7 +531,7 @@
+ 
+     @Override
+     public boolean onCheckIsTextEditor() {
+-        return true;
++        return mClient != null && mClient.isSoftKeyboardEnabled();
+     }
+ 
+     @Override
+@@ -528,8 +551,8 @@
+      * @return Array with the column and row.
+      */
+     public int[] getColumnAndRow(MotionEvent event, boolean relativeToScroll) {
+-        int column = (int) (event.getX() / mRenderer.mFontWidth);
+-        int row = (int) ((event.getY() - mRenderer.mFontLineSpacingAndAscent) / mRenderer.mFontLineSpacing);
++        int column = terminalFit ? (int) Math.floor(event.getX() / getCellWidth()) : (int) (event.getX() / mRenderer.mFontWidth);
++        int row = terminalFit ? (int) Math.floor(event.getY() / getCellHeight()) : (int) ((event.getY() - mRenderer.mFontLineSpacingAndAscent) / mRenderer.mFontLineSpacing);
+         if (relativeToScroll) {
+             row += mTopRow;
+         }
+@@ -590,7 +613,36 @@
+     public boolean onTouchEvent(MotionEvent event) {
+         if (mEmulator == null) return true;
+         final int action = event.getAction();
+-
++        if (event.isFromSource(InputDevice.SOURCE_MOUSE) && mEnhancedTouch) {
++            cancelGestureDrag(); mEnhancedTouch = false;
++            mGestureRecognizer.setLongPressEnabled(true);
++        }
++        if (!event.isFromSource(InputDevice.SOURCE_MOUSE)) {
++            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
++                mEnhancedTouch = mTerminalGestureDrag && mEmulator.isMouseDragTrackingActive() && !isSelectingText();
++                mGestureRecognizer.setLongPressEnabled(!mEnhancedTouch);
++                if (mEnhancedTouch) {
++                    mScroller.abortAnimation(); requestFocus();
++                    mDragState.down(event.getX(),event.getY(),event.getEventTime());
++                    mDragHandler.removeCallbacks(mDragLongPress);
++                    mDragHandler.postAtTime(mDragLongPress,event.getDownTime()+ViewConfiguration.getLongPressTimeout());
++                }
++            }
++            if (mEnhancedTouch) {
++                if (!mEmulator.isMouseDragTrackingActive()) cancelGestureDrag();
++                switch (event.getActionMasked()) {
++                    case MotionEvent.ACTION_POINTER_DOWN:
++                        mDragHandler.removeCallbacks(mDragLongPress); mDragState.multi(); break;
++                    case MotionEvent.ACTION_MOVE:
++                        mDragState.move(event.getX(),event.getY()); break;
++                    case MotionEvent.ACTION_UP:
++                        mDragHandler.removeCallbacks(mDragLongPress);
++                        mDragState.up(event.getX(),event.getY(),event.getEventTime()); break;
++                    case MotionEvent.ACTION_CANCEL:
++                        cancelGestureDrag(); break;
++                }
++            }
++        }
+         if (isSelectingText()) {
+             updateFloatingToolbarVisibility(event);
+             mGestureRecognizer.onTouchEvent(event);
+@@ -635,6 +687,8 @@
+             if (isSelectingText()) {
+                 stopTextSelectionMode();
+                 return true;
++            } else if (mClient.onBackBeforeIme(event)) {
++                return true;
+             } else if (mClient.shouldBackButtonBeMappedToEscape()) {
+                 // Intercept back button to treat it as escape:
+                 switch (event.getAction()) {
+@@ -967,7 +1021,7 @@
+ 
+         // Set to 80 and 24 if you want to enable vttest.
+         int newColumns = Math.max(4, (int) (viewWidth / mRenderer.mFontWidth));
+-        int newRows = Math.max(4, (viewHeight - mRenderer.mFontLineSpacingAndAscent) / mRenderer.mFontLineSpacing);
++        int newRows = Math.max(4, (viewHeight - (terminalFit ? 0 : mRenderer.mFontLineSpacingAndAscent)) / mRenderer.mFontLineSpacing);
+ 
+         if (mEmulator == null || (newColumns != mEmulator.mColumns || newRows != mEmulator.mRows)) {
+             mTermSession.updateSize(newColumns, newRows, (int) mRenderer.getFontWidth(), mRenderer.getFontLineSpacing());
+@@ -984,10 +1038,33 @@
+         }
+     }
+ 
++    private boolean terminalFit = false;
++
++    public void setTerminalFit(boolean enabled) {
++        if (terminalFit == enabled) return;
++        terminalFit = enabled;
++        mScrollRemainder = 0;
++        updateSize();
++        invalidate();
++    }
++
++    // Recompute from the viewport even when its row/column count did not change.
++    private float getCellWidth() {
++        return terminalFit && mEmulator != null && getWidth() > 0
++            ? getWidth() / (float) mEmulator.mColumns : mRenderer.mFontWidth;
++    }
++
++    private float getCellHeight() {
++        return terminalFit && mEmulator != null && getHeight() > 0
++            ? getHeight() / (float) mEmulator.mRows : mRenderer.mFontLineSpacing;
++    }
++
++    public boolean customBackground = false;
++
+     @Override
+     protected void onDraw(Canvas canvas) {
+         if (mEmulator == null) {
+-            canvas.drawColor(0XFF000000);
++            if (!customBackground) canvas.drawColor(0XFF000000);
+         } else {
+             // render the terminal view and highlight any selected text
+             int[] sel = mDefaultSelectors;
+@@ -995,7 +1072,8 @@
+                 mTextSelectionCursorController.getSelectors(sel);
+             }
+ 
+-            mRenderer.render(mEmulator, canvas, mTopRow, sel[0], sel[1], sel[2], sel[3]);
++            mRenderer.customBackground = customBackground;
++            mRenderer.render(mEmulator, canvas, mTopRow, sel[0], sel[1], sel[2], sel[3], getWidth(), getHeight(), terminalFit);
+ 
+             // render the text selection handles
+             renderTextSelection();
+@@ -1011,22 +1089,22 @@
+     }
+ 
+     public int getCursorX(float x) {
+-        return (int) (x / mRenderer.mFontWidth);
++        return terminalFit ? (int) Math.floor(x / getCellWidth()) : (int) (x / mRenderer.mFontWidth);
+     }
+ 
+     public int getCursorY(float y) {
+-        return (int) (((y - 40) / mRenderer.mFontLineSpacing) + mTopRow);
++        return terminalFit ? (int) Math.floor(y / getCellHeight()) + mTopRow : (int) (((y - 40) / mRenderer.mFontLineSpacing) + mTopRow);
+     }
+ 
+     public int getPointX(int cx) {
+         if (cx > mEmulator.mColumns) {
+             cx = mEmulator.mColumns;
+         }
+-        return Math.round(cx * mRenderer.mFontWidth);
++        return Math.round(cx * getCellWidth());
+     }
+ 
+     public int getPointY(int cy) {
+-        return Math.round((cy - mTopRow) * mRenderer.mFontLineSpacing);
++        return Math.round((cy - mTopRow) * getCellHeight());
+     }
+ 
+     public int getTopRow() {
+@@ -1337,6 +1415,42 @@
+         return mTextSelectionCursorController;
+     }
+ 
++    public void setTerminalGestureDrag(boolean enabled) {
++        if (mTerminalGestureDrag == enabled) return;
++        cancelGestureDrag(); mTerminalGestureDrag = enabled;
++        if (enabled) stopTextSelectionMode(true);
++    }
++
++    public void cancelGestureDrag() {
++        mDragHandler.removeCallbacks(mDragLongPress);
++        mDragState.cancel(); mScroller.abortAnimation(); mScrollRemainder = 0;
++        // Suppress the rest of this gesture until the next DOWN.
++    }
++
++    @Override public void onWindowFocusChanged(boolean hasWindowFocus) {
++        if (!hasWindowFocus && mDragState != null) cancelGestureDrag();
++        super.onWindowFocusChanged(hasWindowFocus);
++    }
++
++    @Override protected void onFocusChanged(boolean gainFocus, int direction, android.graphics.Rect previous) {
++        if (!gainFocus && mDragState != null) cancelGestureDrag();
++        super.onFocusChanged(gainFocus, direction, previous);
++    }
++
++    public boolean canSendSelectionAsDrag() {
++        return mTextSelectionCursorController != null && mTextSelectionCursorController.canSendAsDrag();
++    }
++
++    public boolean sendSelectionAsDrag() {
++        if (!canSendSelectionAsDrag()) return false;
++        int[] sel = new int[4];
++        mTextSelectionCursorController.getSelectors(sel);
++        cancelGestureDrag();
++        if (!mEmulator.sendMouseDrag(sel[2]+1,sel[0]+1,sel[3]+1,sel[1]+1)) return false;
++        stopTextSelectionMode(true);
++        return true;
++    }
++
+     private void showTextSelectionCursors(MotionEvent event) {
+         getTextSelectionCursorController().show(event);
+     }
+@@ -1396,8 +1510,10 @@
+         invalidate();
+     }
+ 
+-    public void stopTextSelectionMode() {
+-        if (hideTextSelectionCursors()) {
++    public void stopTextSelectionMode() { stopTextSelectionMode(false); }
++
++    public void stopTextSelectionMode(boolean force) {
++        if (mTextSelectionCursorController != null && mTextSelectionCursorController.hide(force)) {
+             mClient.copyModeChanged(isSelectingText());
+             invalidate();
+         }
+@@ -1420,6 +1536,7 @@
+ 
+     @Override
+     protected void onDetachedFromWindow() {
++        cancelGestureDrag();
+         super.onDetachedFromWindow();
+ 
+         if (mTextSelectionCursorController != null) {
+diff --git a/terminal-view/src/main/java/com/termux/view/TerminalViewClient.java b/terminal-view/src/main/java/com/termux/view/TerminalViewClient.java
+--- a/terminal-view/src/main/java/com/termux/view/TerminalViewClient.java
++++ b/terminal-view/src/main/java/com/termux/view/TerminalViewClient.java
+@@ -15,6 +15,12 @@
+  * {@link TerminalView} through {@link TerminalView#setTerminalViewClient(TerminalViewClient)}.
+  */
+ public interface TerminalViewClient {
++
++    /** Host-controlled IME gate; hardware keyboard handling is independent. */
++    default boolean isSoftKeyboardEnabled() { return true; }
++
++    /** Allows the host to record a user dismissal before the IME handles Back. */
++    default boolean onBackBeforeIme(KeyEvent event) { return false; }
+ 
+     /**
+      * Callback function on scale events according to {@link ScaleGestureDetector#getScaleFactor()}.
+diff --git a/terminal-view/src/main/java/com/termux/view/textselection/TextSelectionCursorController.java b/terminal-view/src/main/java/com/termux/view/textselection/TextSelectionCursorController.java
+--- a/terminal-view/src/main/java/com/termux/view/textselection/TextSelectionCursorController.java
++++ b/terminal-view/src/main/java/com/termux/view/textselection/TextSelectionCursorController.java
+@@ -34,6 +34,20 @@
+     public final int ACTION_COPY = 1;
+     public final int ACTION_PASTE = 2;
+     public final int ACTION_MORE = 3;
++    public final int ACTION_SEND = 4;
++    private com.termux.terminal.TerminalEmulator selectionEmulator;
++    private com.termux.terminal.TerminalSession selectionSession;
++    private TerminalBuffer selectionBuffer;
++    private int selectionColumns, selectionRows;
++
++    public boolean canSendAsDrag() {
++        return isActive() && selectionEmulator != null && selectionEmulator == terminalView.mEmulator
++            && selectionSession == terminalView.mTermSession
++            && (selectionSession == null || selectionSession.isRunning())
++            && selectionBuffer == selectionEmulator.getScreen()
++            && selectionColumns == selectionEmulator.mColumns && selectionRows == selectionEmulator.mRows
++            && selectionEmulator.canSendMouseDrag(mSelX1+1,mSelY1+1,mSelX2+1,mSelY2+1);
++    }
+ 
+     public TextSelectionCursorController(TerminalView terminalView) {
+         this.terminalView = terminalView;
+@@ -49,19 +63,27 @@
+         mStartHandle.positionAtCursor(mSelX1, mSelY1, true);
+         mEndHandle.positionAtCursor(mSelX2 + 1, mSelY2, true);
+ 
++        selectionEmulator = terminalView.mEmulator;
++        selectionSession = terminalView.mTermSession;
++        selectionBuffer = selectionEmulator.getScreen();
++        selectionColumns = selectionEmulator.mColumns;
++        selectionRows = selectionEmulator.mRows;
++        mIsSelectingText = true;
+         setActionModeCallBacks();
+         mShowStartTime = System.currentTimeMillis();
+         mIsSelectingText = true;
+     }
+ 
+     @Override
+-    public boolean hide() {
++    public boolean hide() { return hide(false); }
++
++    public boolean hide(boolean force) {
+         if (!isActive()) return false;
+ 
+         // prevent hide calls right after a show call, like long pressing the down key
+         // 300ms seems long enough that it wouldn't cause hide problems if action button
+         // is quickly clicked after the show, otherwise decrease it
+-        if (System.currentTimeMillis() - mShowStartTime < 300) {
++        if (!force && System.currentTimeMillis() - mShowStartTime < 300) {
+             return false;
+         }
+ 
+@@ -117,13 +139,16 @@
+                 ClipboardManager clipboard = (ClipboardManager) terminalView.getContext().getSystemService(Context.CLIPBOARD_SERVICE);
+                 menu.add(Menu.NONE, ACTION_COPY, Menu.NONE, R.string.copy_text).setShowAsAction(show);
+                 menu.add(Menu.NONE, ACTION_PASTE, Menu.NONE, R.string.paste_text).setEnabled(clipboard != null && clipboard.hasPrimaryClip()).setShowAsAction(show);
++                menu.add(Menu.NONE, ACTION_SEND, Menu.NONE, R.string.send_selection).setEnabled(canSendAsDrag()).setShowAsAction(show);
+                 menu.add(Menu.NONE, ACTION_MORE, Menu.NONE, R.string.text_selection_more);
+                 return true;
+             }
+ 
+             @Override
+             public boolean onPrepareActionMode(ActionMode mode, Menu menu) {
+-                return false;
++                MenuItem send = menu.findItem(ACTION_SEND);
++                if (send != null) send.setEnabled(canSendAsDrag());
++                return true;
+             }
+ 
+             @Override
+@@ -134,6 +159,9 @@
+                 }
+ 
+                 switch (item.getItemId()) {
++                    case ACTION_SEND:
++                        terminalView.sendSelectionAsDrag();
++                        break;
+                     case ACTION_COPY:
+                         String selectedText = getSelectedText();
+                         terminalView.mTermSession.onCopyTextToClipboard(selectedText);
+@@ -172,7 +200,7 @@
+ 
+             @Override
+             public boolean onPrepareActionMode(ActionMode mode, Menu menu) {
+-                return false;
++                return callback.onPrepareActionMode(mode, menu);
+             }
+ 
+             @Override
+diff --git a/terminal-view/src/main/res/values/strings.xml b/terminal-view/src/main/res/values/strings.xml
+--- a/terminal-view/src/main/res/values/strings.xml
++++ b/terminal-view/src/main/res/values/strings.xml
+@@ -2,4 +2,5 @@
+   <string name="paste_text">Paste</string>
+   <string name="copy_text">Copy</string>
+   <string name="text_selection_more">More…</string>
++  <string name="send_selection">Send</string>
+ </resources>

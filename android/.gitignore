@@ -1,0 +1,14 @@
+.gradle/
+**/build/
+local.properties
+app/src/main/jniLibs/
+dist/
+*.jks
+*.keystore
+*.p12
+signing.properties
+password.xml
+password.txt
+
+.kotlin/
+**/__pycache__/
