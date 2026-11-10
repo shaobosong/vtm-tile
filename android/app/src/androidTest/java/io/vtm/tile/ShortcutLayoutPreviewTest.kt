@@ -28,6 +28,95 @@ class ShortcutLayoutPreviewTest {
         assertEquals(real.height*scale,preview.height,2f)
     }
 
+    @Test fun compactRowsSharePreviewScalingAndKeepGripOnFirstLine() {
+        var target by mutableStateOf<androidx.compose.ui.unit.Dp?>(280.dp)
+        var scroll by mutableStateOf(false)
+        var fontScale by mutableFloatStateOf(1f)
+        val keys=KeyLayout().rows.first()
+        val row=EditableRow(keys.map{EditableKey(it)})
+        var previewWidth by mutableStateOf(100.dp)
+        compose.setContent {
+            val density=LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density,fontScale)) {
+                MaterialTheme {Column {
+                    Box(Modifier.width(200.dp).testTag("compact")) {
+                        CompactSettingsRow(row,scroll,Modifier.testTag("grip"),target)
+                    }
+                    // Match the compact row's remaining width after padding and grip.
+                    Box(Modifier.width(previewWidth).testTag("reference")) {
+                        ShortcutLayoutPreview(KeyLayout(scroll,listOf(keys)),10,target)
+                    }
+                }}
+            }
+        }
+        for(width in listOf(280.dp,100.dp,null))for(scrolling in listOf(false,true))for(font in listOf(1f,1.8f)) {
+            compose.runOnIdle{target=width;scroll=scrolling;fontScale=font}
+            val grip=bounds("grip")
+            val compact=bounds("compact")
+            val remaining=with(compose.density){(compact.right-grip.right).toDp()-12.dp}
+            // Recompose the reference at the measured content width.
+            compose.runOnIdle{previewWidth=remaining}
+            val first=key("compact",ShortcutKeys.byId.getValue(keys.first()).accessibleLabel).fetchSemanticsNode().boundsInRoot
+            assertEquals(first.center.y,grip.center.y,2f)
+            val referenceFirst=key("reference",ShortcutKeys.byId.getValue(keys.first()).accessibleLabel).fetchSemanticsNode().boundsInRoot
+            (if(scrolling)keys.take(2)else keys).forEach { id->
+                val label=ShortcutKeys.byId.getValue(id).accessibleLabel
+                val actual=key("compact",label).fetchSemanticsNode().boundsInRoot
+                val expected=key("reference",label).fetchSemanticsNode().boundsInRoot
+                assertScaled(expected,actual,1f,referenceFirst,first)
+            }
+        }
+    }
+
+    @Test fun emptyCompactRowRetainsGripAndDisabledPreviewIgnoresTouches() {
+        var keys by mutableStateOf(emptyList<String>())
+        compose.setContent {MaterialTheme {
+            Box(Modifier.width(200.dp).testTag("compact")) {
+                CompactSettingsRow(EditableRow(keys.map{EditableKey(it)}),false,Modifier.testTag("grip"),320.dp)
+            }
+        }}
+        compose.onNodeWithTag("grip").assertIsDisplayed()
+        assertTrue(bounds("compact").height>=with(compose.density){64.dp.toPx()})
+        compose.runOnIdle{keys=listOf("ctrl","keyboard")}
+        key("compact","Ctrl").performTouchInput{click()}
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription,"未选中"))
+        key("compact","键盘").performTouchInput{longClick()}
+        compose.onNodeWithTag("shortcut-palette").assertDoesNotExist()
+    }
+
+    @Test fun compactHeightFitsScaledContentAndUnscaledGripWithoutExtraSpace() {
+        var keys by mutableStateOf(listOf("esc"))
+        var target by mutableStateOf<androidx.compose.ui.unit.Dp?>(320.dp)
+        var fontScale by mutableFloatStateOf(1f)
+        compose.setContent {
+            val density=LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density,fontScale)) {
+                MaterialTheme {
+                    Box(Modifier.width(200.dp).testTag("compact")) {
+                        CompactSettingsRow(EditableRow(keys.map{EditableKey(it)}),false,Modifier.testTag("grip"),target)
+                    }
+                }
+            }
+        }
+        val padding=with(compose.density){12.dp.toPx()}
+        for(width in listOf(320.dp,100.dp,null))for(font in listOf(1f,3f))for(rowKeys in listOf(listOf("esc"),KeyLayout().rows.first())) {
+            compose.runOnIdle{target=width;fontScale=font;keys=rowKeys}
+            val card=bounds("compact")
+            val grip=bounds("grip")
+            val first=key("compact","Esc").fetchSemanticsNode().boundsInRoot
+            val last=key("compact",ShortcutKeys.byId.getValue(rowKeys.last()).accessibleLabel).fetchSemanticsNode().boundsInRoot
+            assertEquals(first.center.y,grip.center.y,2f)
+            assertEquals(padding,minOf(first.top,grip.top)-card.top,2f)
+            assertEquals(padding,card.bottom-maxOf(last.bottom,grip.bottom),2f)
+            if(width==320.dp && font==1f && rowKeys.size==1) {
+                assertTrue("Scaled single row should shrink below the old 64dp minimum",card.height<with(compose.density){64.dp.toPx()})
+            }
+            if(width==100.dp && font==1f && rowKeys.size==1) {
+                assertEquals(with(compose.density){64.dp.toPx()},card.height,2f)
+            }
+        }
+    }
+
     @Test fun wrappingMatchesRealWidthAcrossWindowAndFontChanges() {
         var target by mutableStateOf(320.dp)
         var fontScale by mutableFloatStateOf(1f)

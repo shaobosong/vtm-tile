@@ -222,6 +222,24 @@ class SettingsEditorTest {
     }
     @Test fun rowHandleImmediatelyCollapsesReordersAndExpands()=rowDrag(false)
     @Test fun canceledRowDragRestoresTheDraftOrderAndExpansion()=rowDrag(true)
+    @Test fun wrappedRowCollapseKeepsFloatingGripAtThePointerAndFirstLine() {
+        val initial=WorkspaceSettingsValue(layout=KeyLayout(rows=listOf(KeyLayout().rows.first(),listOf("tab"))))
+        compose.setContent{MaterialTheme{WorkspaceSettings(initial,{},{},previewWidth=280.dp)}}
+        compose.onNodeWithContentDescription("拖动快捷行 1").performScrollTo()
+        val pointer=compose.onNodeWithContentDescription("拖动快捷行 1").fetchSemanticsNode().boundsInRoot.center
+        val list=compose.onNodeWithTag("settings-list")
+        val start=pointer-list.fetchSemanticsNode().boundsInRoot.topLeft
+        list.performTouchInput{down(start)}
+        val ghost=hasAnyAncestor(hasTestTag("dragged-row-preview"))
+        val grip=compose.onNode(hasText("⋮⋮") and ghost).fetchSemanticsNode().boundsInRoot
+        val first=compose.onNode(hasContentDescription("Esc") and ghost).fetchSemanticsNode().boundsInRoot
+        val last=compose.onNode(hasContentDescription("|") and ghost).fetchSemanticsNode().boundsInRoot
+        assertEquals(pointer.y,grip.center.y,2f)
+        assertEquals(first.center.y,grip.center.y,2f)
+        assertTrue(last.center.y>first.center.y)
+        list.performTouchInput{cancel()}
+        compose.onNodeWithTag("dragged-row-preview").assertDoesNotExist()
+    }
     @Test fun downActionUsesTheSameDraftOrderingAsUp() {
         val initial=WorkspaceSettingsValue(layout=KeyLayout(rows=listOf(listOf("esc"),listOf("tab"))))
         var saved=initial

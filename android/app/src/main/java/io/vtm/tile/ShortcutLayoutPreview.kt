@@ -12,14 +12,17 @@ import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.constrainHeight
 import kotlin.math.roundToInt
 
+internal fun shortcutPreviewScale(availableWidth:Int,targetWidth:Int):Float =
+    (availableWidth.toFloat()/targetWidth.coerceAtLeast(1)).coerceAtMost(1f)
+
 /** Measure with the workspace width, then scale the whole bar without changing its wrapping. */
-@Composable internal fun ShortcutLayoutPreview(layout:KeyLayout,repeatHz:Int,previewWidth:Dp?=null,modifier:Modifier=Modifier) {
+@Composable internal fun ShortcutLayoutPreview(layout:KeyLayout,repeatHz:Int,previewWidth:Dp?=null,modifier:Modifier=Modifier,enabled:Boolean=true) {
     Layout(
-        content={ShortcutBar(layout,remember{Modifiers()},onKey={},repeatHz=repeatHz)},
+        content={ShortcutBar(layout,remember{Modifiers()},onKey={},repeatHz=repeatHz,enabled=enabled)},
         modifier=modifier.fillMaxWidth()
     ) { measurables,constraints->
         val targetWidth=(previewWidth?.roundToPx() ?: constraints.maxWidth).coerceAtLeast(1)
-        val scale=if(constraints.hasBoundedWidth)(constraints.maxWidth.toFloat()/targetWidth).coerceAtMost(1f)else 1f
+        val scale=if(constraints.hasBoundedWidth)shortcutPreviewScale(constraints.maxWidth,targetWidth)else 1f
         val bar=measurables.single().measure(Constraints.fixedWidth(targetWidth))
         val width=constraints.constrainWidth((bar.width*scale).roundToInt())
         val height=constraints.constrainHeight((bar.height*scale).roundToInt())

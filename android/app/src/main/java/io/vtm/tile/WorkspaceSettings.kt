@@ -194,10 +194,10 @@ private data class DropTarget(val row:String,val key:String?,val bounds:Rect)
                                 if(rowActive)Box(Modifier.testTag("row-drop-target")) {
                                     // Keep the measured slot while only the floating copy is visible.
                                     Box(Modifier.graphicsLayer{alpha=0f}.clearAndSetSemantics{}) {
-                                        CompactSettingsRow(row,draft.layout.scroll,rowHandle)
+                                        CompactSettingsRow(row,draft.layout.scroll,rowHandle,previewWidth,draft.repeatHz)
                                     }
                                 }
-                                else CompactSettingsRow(row,draft.layout.scroll,rowHandle)
+                                else CompactSettingsRow(row,draft.layout.scroll,rowHandle,previewWidth,draft.repeatHz)
                             }
                             else {
                             LookaheadScope {
@@ -257,7 +257,7 @@ private data class DropTarget(val row:String,val key:String?,val bounds:Rect)
                     if(subject is SettingsDrag.Row) {
                         editor.rows.find{it.id==subject.id}?.let{row->
                             Box(base.onGloballyPositioned{val h=it.size.height.toFloat();if(h!=dragBounds.height)dragBounds=dragBounds.copy(bottom=dragBounds.top+h)}.testTag("dragged-row-preview")) {
-                                CompactSettingsRow(row,draft.layout.scroll,Modifier.onGloballyPositioned{anchorGhost(it.localToRoot(androidx.compose.ui.geometry.Offset.Zero).y+it.size.height/2f)})
+                                CompactSettingsRow(row,draft.layout.scroll,Modifier.onGloballyPositioned{anchorGhost(it.localToRoot(androidx.compose.ui.geometry.Offset.Zero).y+it.size.height/2f)},previewWidth,draft.repeatHz)
                             }
                         }
                     } else {
