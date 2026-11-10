@@ -2515,14 +2515,18 @@ diff --git a/terminal-view/src/main/java/com/termux/view/GlyphFit.java b/termina
 new file mode 100644
 --- /dev/null
 +++ b/terminal-view/src/main/java/com/termux/view/GlyphFit.java
-@@ -0,0 +1,10 @@
+@@ -0,0 +1,14 @@
 +package com.termux.view;
 +
 +/** Geometry only, before the optional viewport transform. */
 +final class GlyphFit {
-+    static float scale(float cellWidth, float cellHeight, float glyphWidth, float glyphHeight) {
-+        float scale = Math.min(1f, cellWidth / glyphWidth);
-+        if (glyphHeight > 0) scale = Math.min(scale, cellHeight / glyphHeight);
++    static float scale(float cellWidth, float aboveBaseline, float belowBaseline,
++                       float glyphWidth, float glyphTop, float glyphBottom) {
++        float scale = glyphWidth > 0 ? Math.min(1f, cellWidth / glyphWidth) : 1f;
++        // Bounds are relative to the baseline (negative above, positive below).
++        // Fit each side independently without moving the baseline.
++        if (glyphTop < 0) scale = Math.min(scale, aboveBaseline / -glyphTop);
++        if (glyphBottom > 0) scale = Math.min(scale, belowBaseline / glyphBottom);
 +        return scale;
 +    }
 +}
@@ -2679,7 +2683,7 @@ diff --git a/terminal-view/src/main/java/com/termux/view/TerminalRenderer.java b
          }
  
          if ((effect & TextStyle.CHARACTER_ATTRIBUTE_INVISIBLE) == 0) {
-@@ -227,16 +255,48 @@
+@@ -227,16 +255,51 @@
              }
  
              mTextPaint.setFakeBoldText(bold);
@@ -2710,13 +2714,16 @@ diff --git a/terminal-view/src/main/java/com/termux/view/TerminalRenderer.java b
 +                    final float inkRight = Math.max(mes, mGlyphBounds.right);
 +                    final float width = inkRight - inkLeft;
 +                    if (width > right - left + mFontWidth * 0.01f) {
-+                        final float scale = GlyphFit.scale(right - left, mFontLineSpacing, width, mGlyphBounds.height());
++                        final float scale = GlyphFit.scale(right - left,
++                            baseline - (y - mFontLineSpacing), y - baseline,
++                            width, mGlyphBounds.top, mGlyphBounds.bottom);
 +                        // Clip only fitted glyphs; normal italic/combining overhang remains intact.
 +                        canvas.clipRect(left, y - mFontLineSpacing, right, y);
-+                        canvas.translate((left + right) / 2, y - mFontLineSpacing / 2f);
++                        canvas.translate((left + right) / 2, baseline);
 +                        canvas.scale(scale, scale);
 +                        textX = -(inkLeft + inkRight) / 2;
-+                        textY = -(mGlyphBounds.top + mGlyphBounds.bottom) / 2f;
++                        // Preserve the font's vertical offsets, including braille dot rows.
++                        textY = 0;
 +                    } else if (Math.abs(mes / mFontWidth - runWidthColumns) > 0.01) {
 +                        // Narrow glyphs keep their design size and baseline; never stretch them.
 +                        textX = (left + right - inkLeft - inkRight) / 2;
