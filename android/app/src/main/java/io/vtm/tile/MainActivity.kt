@@ -66,7 +66,7 @@ class MainActivity:ComponentActivity() {
         var terminal by remember {mutableStateOf<TerminalView?>(null)}
         val modifiers=remember{Modifiers()}
         val attempt=Workspace.attempt
-        LaunchedEffect(attempt.generation,attempt.phase){modifiers.clear();if(attempt.phase==ConnectionPhase.FINISHED){showDetails=false;showSettings=false}}
+        LaunchedEffect(attempt.generation,attempt.phase){modifiers.clear();if(attempt.phase==ConnectionPhase.FINISHED){showDetails=false}}
         LaunchedEffect(Workspace.connected){if(!Workspace.connected){modifiers.clear();showDetails=false}}
         BoxWithConstraints(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
         val maxBarHeight=(maxHeight*.35f).coerceAtLeast(81.dp)
@@ -118,10 +118,13 @@ class MainActivity:ComponentActivity() {
             Text("服务器：${p.host}\n端口：${p.port}\n用户：${p.user}")
             Text("连接命令",style=MaterialTheme.typography.labelMedium);Text(p.command)
         }}},confirmButton={TextButton(onClick={showDetails=false}){Text("完成")}})}
-        if(attempt.phase==ConnectionPhase.FINISHED) {
-            ConnectionEndedDialog(attempt.profile?.name.orEmpty(),attempt.reason.orEmpty(),!Workspace.busy,
-                onExit={Workspace.disconnect(this@MainActivity)},
-                onReconnect={attempt.profile?.let{Workspace.connect(this@MainActivity,it)}})
+        // Settings keep their draft and focus until explicitly saved or dismissed.
+        if(attempt.phase==ConnectionPhase.FINISHED && !showSettings) {
+            key(attempt.generation) {
+                ConnectionEndedDialog(attempt.profile?.name.orEmpty(),attempt.reason.orEmpty(),!Workspace.busy,
+                    onExit={Workspace.disconnect(this@MainActivity)},
+                    onReconnect={if(Workspace.attempt.generation==attempt.generation && Workspace.attempt.phase==ConnectionPhase.FINISHED && !Workspace.busy && !showSettings)attempt.profile?.let{Workspace.connect(this@MainActivity,it)}})
+            }
         }
 
     }
