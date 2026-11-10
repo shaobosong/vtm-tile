@@ -118,6 +118,42 @@ class SelectionSendTest {
             }
         }
     }
+    @Test fun rightHandleIncludesWholeWideCharacterAfterDragging() {
+        setup()
+        compose.runOnIdle {
+            for (fit in listOf(false,true)) for (size in listOf(16,28)) {
+                view.setTextSize(size);view.setTerminalFit(fit)
+                append("\u001b[2J\u001b[Ha中e\u0301文😀")
+                val now=SystemClock.uptimeMillis()
+                val event=MotionEvent.obtain(now,now,MotionEvent.ACTION_DOWN,view.getPointX(0)+1f,view.getPointY(0)+1f,0)
+                try {view.startTextSelectionMode(event)} finally {event.recycle()}
+                val controllerField=TerminalView::class.java.getDeclaredField("mTextSelectionCursorController").apply{isAccessible=true}
+                val controller=controllerField.get(view) as TextSelectionCursorController
+                val handleField=controller.javaClass.getDeclaredField("mEndHandle").apply{isAccessible=true}
+                val handle=handleField.get(controller) as com.termux.view.textselection.TextSelectionHandleView
+                fun check(column:Int,end:Int,text:String,row:Int=0) {
+                    val x=(view.getPointX(column)+view.getPointX(column+1))/2
+                    val y=(view.getPointY(row)+view.getPointY(row+1))/2 + if(fit) 0 else 40
+                    controller.updatePosition(handle,x,y)
+                    controller.render()
+                    val selectors=IntArray(4);controller.getSelectors(selectors)
+                    assertEquals(end,selectors[3]);assertEquals(row,selectors[1])
+                    assertEquals(text,controller.selectedText)
+                    val point=handle.javaClass.getDeclaredField("mPointX").apply{isAccessible=true}.getInt(handle)
+                    val hotspot=handle.javaClass.getDeclaredField("mHotspotX").apply{isAccessible=true}.getFloat(handle)
+                    assertEquals(view.getPointX(end+1).toFloat(),point+hotspot,1f)
+                }
+                check(1,2,"a中");check(2,2,"a中")
+                check(4,5,"a中e\u0301文");check(5,5,"a中e\u0301文")
+                check(6,7,"a中e\u0301文😀");check(7,7,"a中e\u0301文😀")
+                check(3,3,"a中e\u0301");check(0,0,"a")
+                append("\r\n中文")
+                check(0,1,"a中e\u0301文😀\n中",1)
+                check(2,3,"a中e\u0301文😀\n中文",1)
+                view.stopTextSelectionMode(true)
+            }
+        }
+    }
     @Test fun enhancedDoublePressDragsAndModeChangeReleasesWithoutDuplicateClick() {
         setup()
         compose.runOnIdle {

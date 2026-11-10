@@ -1,0 +1,32 @@
+diff --git a/terminal-view/src/main/java/com/termux/view/textselection/TextSelectionCursorController.java b/terminal-view/src/main/java/com/termux/view/textselection/TextSelectionCursorController.java
+--- a/terminal-view/src/main/java/com/termux/view/textselection/TextSelectionCursorController.java
++++ b/terminal-view/src/main/java/com/termux/view/textselection/TextSelectionCursorController.java
+@@ -293,10 +293,27 @@
+                 terminalView.setTopRow(topRow);
+             }
+ 
+-            mSelX2 = getValidCurX(screen, mSelY2, mSelX2);
++            // Selection end is inclusive; the handle is rendered one column after it.
++            mSelX2 = Math.min(mSelX2, terminalView.mEmulator.mColumns - 1);
++            mSelX2 = getValidSelectionEndX(screen.getSelectedText(0, mSelY2,
++                terminalView.mEmulator.mColumns - 1, mSelY2), mSelX2);
+         }
+ 
+         terminalView.invalidate();
++    }
++
++    static int getValidSelectionEndX(String line, int cx) {
++        int column = 0;
++        for (int offset = 0; offset < line.length();) {
++            int codePoint = line.codePointAt(offset);
++            offset += Character.charCount(codePoint);
++            int width = WcWidth.width(codePoint);
++            if (width <= 0) continue;
++            int end = column + width;
++            if (cx >= column && cx < end) return end - 1;
++            column = end;
++        }
++        return cx;
+     }
+ 
+     private int getValidCurX(TerminalBuffer screen, int cy, int cx) {
