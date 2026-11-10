@@ -20,7 +20,7 @@ class SettingsEditorTest {
         compose.onNodeWithTag("keep-alive-switch").performScrollTo().assertIsOff().performClick()
         compose.runOnIdle{assertFalse(saved.keepAlive)}
         compose.onNodeWithTag("battery-optimization-status").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("电池设置").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("系统电池优化设置").performScrollTo().assertIsDisplayed()
         compose.onNodeWithContentDescription("撤销").performClick()
         compose.onNodeWithTag("keep-alive-switch").performScrollTo().assertIsOff()
         compose.onNodeWithContentDescription("重做").performClick()

@@ -32,14 +32,15 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
     Column {
         Row(verticalAlignment=Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("后台保持连接",style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.primary)
-                Text("连接期间保持 CPU 运行，减少后台或关屏断连，会增加耗电。保存后生效。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("保持 CPU 唤醒",style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.primary)
+                Text("连接期间保持 CPU 运行，可能增加耗电。保存后生效。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Switch(history.current.keepAlive,{enabled->history.edit{it.copy(keepAlive=enabled)}},modifier=Modifier.testTag("keep-alive-switch"))
         }
         if(history.current.keepAlive) {
-            Text(if(exempt)"已解除系统电池优化" else "仍受系统电池优化限制",style=MaterialTheme.typography.bodySmall,modifier=Modifier.testTag("battery-optimization-status"))
-            Text("长时间关屏需在系统设置中允许后台运行或解除电池优化；断网或系统强制停止仍会中断连接。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("此开关不能保证后台连接。系统仍可能限制应用执行或网络访问。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(if(exempt)"系统电池优化：已豁免" else "系统电池优化：未豁免",style=MaterialTheme.typography.bodySmall,modifier=Modifier.testTag("battery-optimization-status"))
+            Text("如切后台后断连，请检查系统的后台活动或应用启动管理设置。长时间关屏使用时，也可检查电池优化设置；不同设备可能需要分别配置。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             TextButton(onClick={
                 try {
                     context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
@@ -50,7 +51,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
                         Toast.makeText(context,"无法打开系统设置，请手动进入应用电池设置",Toast.LENGTH_LONG).show()
                     }
                 }
-            }){Text("电池设置")}
+            }){Text("系统电池优化设置")}
         }
     }
 }
