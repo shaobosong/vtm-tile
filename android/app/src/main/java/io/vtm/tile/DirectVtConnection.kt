@@ -72,13 +72,7 @@ internal class DirectVtConnection(private val changed:()->Unit,private val faile
         if(bytes.isNotEmpty()) { sink.write(bytes); sink.flush() }
     }catch(e:Exception){if(!closed)main.post{if(!closed)failed("DirectVT 发送失败：${e.message}")}}}}
     @Synchronized fun key(vk:Int,text:String,mods:Int,state:Int=1,payload:Int=0){if(closed)return;DirectVtNative.key(id,vk,text.toByteArray(),mods,state,payload);flush()}
-    fun text(text:String,mods:Int){
-        if(mods==0){key(0,text,0,1,2);return}
-        text.codePoints().forEach{cp->
-        val vk=DirectKeys.virtual(cp)
-        val value=DirectKeys.control(cp,mods)
-        key(vk,value,mods);key(vk,value,mods,0);key(0,"",0,0)
-    }}
+    fun text(text:String,mods:Int)=DirectKeys.text(text,mods,::key)
     @Synchronized private fun clipboardReply(text:String){if(closed)return;DirectVtNative.clipboardReply(id,text.toByteArray());flush()}
     fun paste(text:String){key(0,text,0,1,1)}
     @Synchronized fun resize(columns:Int,rows:Int){if(closed)return;DirectVtNative.resize(id,columns,rows);flush()}

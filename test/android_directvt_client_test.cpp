@@ -1,8 +1,53 @@
 // In-memory protocol replay only. Never creates a VTM session or process.
 #include "../android/app/src/main/cpp/directvt_client.hpp"
 #include "../android/app/src/main/cpp/directvt_snapshot.hpp"
+#include "netxs/desktopio/console.hpp"
+#include "netxs/desktopio/system.hpp"
 #include <iostream>
 using namespace vtm_android;
+
+void replay_committed_text() {
+    client sender;
+    for (auto [vk, value] : { std::pair{74, view{"j"}}, {75, "k"}, {81, "q"}, {191, "?"},
+                              {0, "中"}, {0, "\xCC\x81"}, {0, "\xF0\x9F\x98\x80"} }) {
+        sender.key(vk, value, 0, 1);
+        sender.key(vk, value, 0, 0);
+    }
+    events::auth indexer;
+    input::hids gear{indexer};
+    os::vt::vtty terminal;
+    // Only collect bytes in memory. No create(), console, writer thread or child process.
+    terminal.attached = true;
+    auto bytes = view{sender.outgoing};
+    int count = 0;
+    while (!bytes.empty()) {
+        auto length = client::take<sz_t>(bytes);
+        auto kind = client::take<wire::type>(bytes);
+        client::require(kind == wire::syskeybd_t::kind && length >= 5 && length - 5 <= bytes.size());
+        auto body = bytes.substr(0, length - 5);
+        bytes.remove_prefix(length - 5);
+        wire::syskeybd_t packet;
+        packet.get(body);
+        client::require(packet.payload == input::keybd::type::keypress);
+        client::require(packet.keystat == (count++ % 2 == 0 ? 1 : 0));
+        gear.cluster = packet.cluster;
+        gear.keycode = packet.keycode;
+        gear.ctlstat = packet.ctlstat;
+        gear.keystat = packet.keystat;
+        terminal.keybd(gear, false, input::keybd::prot::vt);
+    }
+    client::require(count == 14 && terminal.writebuf == "jkq?中\xCC\x81\xF0\x9F\x98\x80");
+    terminal.writebuf.clear();
+    sender.outgoing.clear();
+    sender.key(0, "pasted", 0, 1, input::keybd::type::keypaste);
+    auto paste = view{sender.outgoing};
+    client::take<sz_t>(paste);client::take<wire::type>(paste);
+    wire::syskeybd_t packet;packet.get(paste);
+    client::require(packet.payload == input::keybd::type::keypaste);
+    terminal.paste(packet.cluster, true, input::keybd::prot::vt);
+    client::require(terminal.writebuf == "\x1b[200~pasted\x1b[201~");
+    terminal.attached = false;
+}
 
 struct mouse_replay : input::mouse {
     core targets;
@@ -264,6 +309,7 @@ int main(){
 
   bool rejected=false;try{receiver.feed(view{"\0\0\0\0x",5});}catch(const std::exception&){rejected=true;}
   if(!rejected)return 4;
+  replay_committed_text();
   if (!replay_mouse_events()) return 11;
   replay_display_frames();
   std::cout<<"DirectVT frame, snapshot, and input replays passed\n";
