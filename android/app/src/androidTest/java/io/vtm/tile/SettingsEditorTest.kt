@@ -13,6 +13,24 @@ import org.junit.Test
 /** Draft editing and touch tests only. No terminal session or native process is created. */
 class SettingsEditorTest {
     @get:Rule val compose=createComposeRule()
+    @Test fun screenAwakeIsSavedOnlyWhenSettingsAreCommitted() {
+        var saved=WorkspaceSettingsValue()
+        var open by mutableStateOf(true)
+        compose.setContent{MaterialTheme{if(open)WorkspaceSettings(saved,{saved=it},{open=false})}}
+        compose.onNodeWithTag("keep-screen-on-switch").performScrollTo().assertIsOff().performClick()
+        compose.runOnIdle{assertFalse(saved.keepScreenOn)}
+        compose.onNodeWithContentDescription("撤销").performClick()
+        compose.onNodeWithTag("keep-screen-on-switch").performScrollTo().assertIsOff()
+        compose.onNodeWithContentDescription("重做").performClick()
+        compose.onNodeWithTag("keep-screen-on-switch").assertIsOn()
+        compose.onNodeWithText("取消").performClick()
+        compose.runOnIdle{assertFalse(saved.keepScreenOn);open=true}
+        compose.onNodeWithTag("keep-screen-on-switch").performScrollTo().assertIsOff().performClick()
+        compose.onNodeWithText("保存").performClick()
+        compose.runOnIdle{assertTrue(saved.keepScreenOn);open=true}
+        compose.onNodeWithTag("keep-screen-on-switch").performScrollTo().assertIsOn()
+    }
+
     @Test fun keepAliveIsSavedOnlyWhenSettingsAreCommitted() {
         var saved=WorkspaceSettingsValue()
         var open by mutableStateOf(true)

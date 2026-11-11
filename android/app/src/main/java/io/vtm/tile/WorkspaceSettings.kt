@@ -164,6 +164,8 @@ private data class DropTarget(val row:String,val key:String?,val bounds:Rect)
                             HorizontalDivider()
                             WorkspaceKeepAliveSettings(history)
                             HorizontalDivider()
+                            Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("保持屏幕常亮",style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.primary);Text("仅在前台工作区已连接时生效",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)};Switch(draft.keepScreenOn,{history.edit{state->state.copy(keepScreenOn=it)}},modifier=Modifier.testTag("keep-screen-on-switch"))}
+                            HorizontalDivider()
                             WorkspaceBackgroundSettings(history)
                             HorizontalDivider()
                             Row(verticalAlignment=Alignment.CenterVertically){Text("长按重复 · 每秒 ${draft.repeatHz} 次",Modifier.weight(1f),style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.primary);TextButton(onClick={history.edit{it.copy(repeatHz=DEFAULT_REPEAT_HZ)}}){Text("恢复频率")}}

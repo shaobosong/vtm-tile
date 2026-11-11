@@ -67,6 +67,7 @@ class MainActivity:ComponentActivity() {
         val modifiers=remember{Modifiers()}
         val attempt=Workspace.attempt
         val interactive=Workspace.connected && attempt.phase==ConnectionPhase.RUNNING && Workspace.direct?.screen!=null
+        WorkspaceScreenAwake(window,settings.keepScreenOn && interactive)
         var displayedGeneration by remember {mutableStateOf<Long?>(null)}
         val viewGeneration=if(interactive)attempt.generation else displayedGeneration
         SideEffect { if(interactive)displayedGeneration=attempt.generation else if(attempt.phase==ConnectionPhase.IDLE){displayedGeneration=null;terminal=null} }

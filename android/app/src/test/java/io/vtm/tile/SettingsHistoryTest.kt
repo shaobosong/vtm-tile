@@ -7,6 +7,16 @@ import kotlinx.coroutines.test.*
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SettingsHistoryTest {
+    @Test fun screenAwakeIsAnUndoableDraftUntilSaved() {
+        val saved=WorkspaceSettingsValue();val history=SettingsDraftHistory(saved)
+        assertFalse(saved.keepScreenOn)
+        history.edit{it.copy(keepScreenOn=true)}
+        assertTrue(history.current.value.keepScreenOn)
+        assertFalse(saved.keepScreenOn)
+        history.undo();assertFalse(history.current.keepScreenOn)
+        history.redo();assertTrue(history.finish().keepScreenOn)
+        assertFalse(SettingsDraftHistory(saved).finish().keepScreenOn)
+    }
     @Test fun gestureDragIsAnUndoableDraftUntilSaved() {
         val saved=WorkspaceSettingsValue();val h=SettingsDraftHistory(saved)
         assertFalse(saved.terminalGestureDrag)
