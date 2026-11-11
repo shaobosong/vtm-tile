@@ -14,6 +14,7 @@ data class LocalProfile(
     val script:String="", val config:String="",
     val host:String="",val user:String="",val port:Int=22,val remotePin:String="",val keyAuth:Boolean=false
 ) {
+    fun targetLabel()=if(host.isBlank())"待填写 SSH 目标" else "$user@$host" + if(port==22)"" else ":$port"
     fun duplicate()=copy(id=UUID.randomUUID().toString(),name="$name 副本",environment=environment.toList())
     fun errors():Map<String,String> = buildMap {
         if(name.isBlank())put("name","配置名称不能为空")

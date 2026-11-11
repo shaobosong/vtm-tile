@@ -3,7 +3,7 @@
 Initialize the pinned repositories before building:
 
 ```sh
-git submodule update --init --recursive
+git submodule update --init external/android/termux external/android/lua
 python android/prepare-deps.py
 ```
 
@@ -11,10 +11,9 @@ Git 2.x and Python 3.12+ are required. `android/build.ps1` and
 `termux/build.ps1` use `VTM_PYTHON` or `python.exe` from PATH; direct Gradle
 builds use `VTM_PYTHON` or `python` from PATH. Desktop builds do not use this mechanism.
 
-The gitlinks and `android/dependencies.json` pin Termux v0.118.3, OpenSSH
-10.6p2, OpenSSL 3.5.6, zlib 1.3.1 and Lua 5.4.8. Update both the gitlink and
-the manifest when changing versions. Preparation rejects missing, modified or
-unexpected checkouts rather than silently incorporating local changes.
+The active Android manifest pins Termux v0.118.3 and Lua 5.4.8.
+SSH uses the Maven dependencies declared in the application build file.
+Update the gitlinks and manifest together when changing native source versions.
 
 Each dependency's `series` lists patches in application order. Preparation
 exports committed files with `git archive`, checks each patch with `git apply
@@ -28,10 +27,15 @@ NDK or native configure flags, use a fresh build cache.
 Termux's patch preserves the previous terminal emulator/view integration:
 AGP/manifest adaptation, owned-session shutdown, keyboard hooks, gestures,
 rendering, built-in glyphs and regression tests. Only these two modules are used.
-OpenSSH's patch preserves the host-key confirmation bridge and Android sentinel,
-secure erasure and resolver compatibility changes. OpenSSL, zlib and Lua
-currently need no patches. OpenSSH's pinned release includes `configure`; a
-future pin without it requires MSYS2 autoconf and automake (`autoreconf`).
+`0003-directvt-screen.patch` adds the read-only remote cell grid, selection based
+on remote cell spans, and structured input/resize/mouse/paste hooks. The Android
+fit renderer and input share integer pixel boundaries, including clipped wide
+glyph matrices. Selection popups use intrinsic dimensions before first layout;
+visibility and floating toolbar bounds use terminal-local coordinates. The
+workspace uses these hooks without feeding DirectVT output through the ANSI parser;
+the emulator provides Java screen state for the process-free view.
+The application uses a process-free DirectVT binding and Java SSH authentication.
+Lua needs no patch.
 
 To change a dependency, edit a disposable exported tree, generate a unified Git
 patch against the pinned commit (including added files), and add it to `series`.

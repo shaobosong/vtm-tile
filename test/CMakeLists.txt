@@ -489,3 +489,7 @@ if(Python3_FOUND)
         TIMEOUT 900
         LABELS "tui;tile;parvion;settings")
 endif()
+add_executable(android_directvt_client_test "android_directvt_client_test.cpp")
+target_include_directories(android_directvt_client_test PRIVATE "${CMAKE_SOURCE_DIR}/src" ${LUA_INCLUDE_DIR})
+target_link_libraries(android_directvt_client_test PRIVATE Lua::Lua)
+add_test(NAME android_directvt_client_test COMMAND android_directvt_client_test)

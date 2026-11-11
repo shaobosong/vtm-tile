@@ -20,9 +20,12 @@ class ConnectionEndedDialogTest {
     private fun mount() {
         compose.mainClock.autoAdvance=false
         compose.setContent {MaterialTheme {
-            if(visible)key(generation) {
+            if(visible)key(generation) { androidx.compose.foundation.layout.Column {
                 val name=callbackName
-                ConnectionEndedDialog("测试服务器","连接中断",ready,{choices.add("exit")},{choices.add(name)})
+                val attempt=ConnectionAttempt().start(LocalProfile(name="测试服务器"))
+                ConnectionFlowScreen(attempt.finish(attempt.generation,"连接中断"),ConnectionStage.CONNECTING,ready,null,null,
+                    {choices.add("exit")},{choices.add(name)},{_,_->},{_,_->})
+                }
             }
         }}
         compose.mainClock.advanceTimeByFrame()
@@ -32,72 +35,28 @@ class ConnectionEndedDialogTest {
         compose.mainClock.advanceTimeBy(ms)
         compose.waitForIdle()
     }
-    private fun countdown(seconds:Int)=compose.onNodeWithText("重新连接（${seconds}s）")
-
-    @Test fun countsDownAndAutomaticallyReconnectsOnlyOnce() {
-        mount()
-        countdown(5).assertIsEnabled()
-        for(seconds in 4 downTo 1){advance(1000);countdown(seconds).assertIsDisplayed()}
-        compose.runOnIdle {assertTrue(choices.isEmpty())}
-        advance(1000)
-        compose.runOnIdle {assertEquals(listOf("reconnect"),choices)}
-        advance(6000)
-        compose.runOnIdle {assertEquals(listOf("reconnect"),choices)}
+    @Test fun waitingDoesNotReconnect() {
+        mount();advance(10000)
+        compose.onNodeWithText("重新连接").assertIsEnabled()
+        compose.runOnIdle{assertTrue(choices.isEmpty())}
     }
-    @Test fun cleanupMustFinishBeforeCountdownStartsAndReadinessLossResetsIt() {
-        ready=false
-        mount()
+    @Test fun cleanupMustFinishBeforeRetry() {
+        ready=false;mount()
         compose.onNodeWithText("重新连接").assertIsNotEnabled()
         advance(6000)
-        compose.runOnIdle {assertTrue(choices.isEmpty());ready=true}
+        compose.runOnIdle{assertTrue(choices.isEmpty());ready=true}
         advance(16)
-        countdown(5).assertIsEnabled()
-        advance(2000)
-        countdown(3).assertIsDisplayed()
-        compose.runOnIdle {ready=false}
-        advance(6000)
-        compose.runOnIdle {assertTrue(choices.isEmpty());ready=true}
-        advance(16)
-        countdown(5).assertIsDisplayed()
+        compose.onNodeWithText("重新连接").performClick()
+        compose.runOnIdle{assertEquals(listOf("reconnect"),choices)}
     }
-    @Test fun manualReconnectCancelsAutomaticSubmission() {
-        mount()
-        advance(2000)
-        countdown(3).performClick()
-        advance(6000)
-        compose.runOnIdle {assertEquals(listOf("reconnect"),choices)}
+    @Test fun explicitExitDoesNotRetry() {
+        mount();compose.onNodeWithText("返回首页").performClick();advance(6000)
+        compose.runOnIdle{assertEquals(listOf("exit"),choices)}
     }
-    @Test fun exitCancelsAutomaticSubmissionEvenBeforeDialogIsRemoved() {
+    @Test fun detailsAreExpandedWithoutInteraction() {
         mount()
-        advance(2000)
-        compose.onNodeWithText("退出").performClick()
-        advance(6000)
-        compose.runOnIdle {assertEquals(listOf("exit"),choices)}
-    }
-    @Test fun removingDialogCancelsCountdownAndShowingAgainStartsAtFive() {
-        mount()
-        advance(2000)
-        compose.runOnIdle {visible=false}
-        advance(6000)
-        compose.runOnIdle {assertTrue(choices.isEmpty());visible=true}
-        advance(16)
-        countdown(5).assertIsDisplayed()
-    }
-    @Test fun newAttemptCancelsOldCountdown() {
-        mount()
-        advance(4000)
-        compose.runOnIdle {generation++}
-        advance(16)
-        countdown(5).assertIsDisplayed()
-        advance(1000)
-        countdown(4).assertIsDisplayed()
-        compose.runOnIdle {assertTrue(choices.isEmpty())}
-    }
-    @Test fun automaticReconnectUsesLatestCallbackWithoutRestartingCountdown() {
-        mount()
-        advance(2000)
-        compose.runOnIdle {callbackName="latest"}
-        advance(3000)
-        compose.runOnIdle {assertEquals(listOf("latest"),choices)}
+        compose.onNodeWithText("技术详情").assertDoesNotExist()
+        compose.onNodeWithText("连接中断").assertIsDisplayed()
+        compose.runOnIdle{assertTrue(choices.isEmpty())}
     }
 }

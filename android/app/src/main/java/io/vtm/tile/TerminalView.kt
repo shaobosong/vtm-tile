@@ -8,7 +8,7 @@ import kotlinx.coroutines.*
 import com.termux.terminal.TerminalSession
 import com.termux.view.TerminalView as TermuxView
 
-/** Layout/input adapter only. All terminal parsing and painting belongs to Termux. */
+/** Adapts Termux input and painting to authentication and DirectVT workspace screens. */
 class TerminalView(context:Context,val keyboardState:WorkspaceKeyboardState=WorkspaceKeyboardState()):FrameLayout(context) {
     val terminal=TermuxView(context,null)
     private val backdrop=ImageView(context).apply{scaleType=ImageView.ScaleType.CENTER_CROP;setBackgroundColor(android.graphics.Color.BLACK);visibility=GONE}
@@ -33,7 +33,7 @@ class TerminalView(context:Context,val keyboardState:WorkspaceKeyboardState=Work
         addView(imageShade,LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.MATCH_PARENT))
         addView(terminal,LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.MATCH_PARENT))
         terminal.setTerminalViewClient(object:TermuxCallbacks() {
-            override fun onKeyDown(code:Int,e:KeyEvent,session:TerminalSession)=!inputEnabled
+            override fun onKeyDown(code:Int,e:KeyEvent,session:TerminalSession?)=!inputEnabled || directPhysical(code,e,true)
             override fun isSoftKeyboardEnabled()=keyboard.enabled && inputEnabled
             override fun onBackBeforeIme(event:KeyEvent)=keyboard.backBeforeIme(event)
             override fun onScale(scale:Float):Float {
@@ -42,8 +42,8 @@ class TerminalView(context:Context,val keyboardState:WorkspaceKeyboardState=Work
             override fun readControlKey()=modifierState?.ctrl!=0 && modifierState!=null
             override fun readAltKey()=modifierState?.alt!=0 && modifierState!=null
             override fun readShiftKey()=modifierState?.shift!=0 && modifierState!=null
-            override fun onKeyUp(code:Int,e:KeyEvent):Boolean {modifierState?.consume();return !inputEnabled}
-            override fun onCodePoint(code:Int,ctrl:Boolean,session:TerminalSession):Boolean {
+            override fun onKeyUp(code:Int,e:KeyEvent):Boolean {if(!inputEnabled)return true;val sent=directPhysical(code,e,false);modifierState?.consume();return !inputEnabled || sent}
+            override fun onCodePoint(code:Int,ctrl:Boolean,session:TerminalSession?):Boolean {
                 // Termux has already sampled the modifier state for this code point.
                 modifierState?.consume();return !inputEnabled
             }
@@ -53,18 +53,109 @@ class TerminalView(context:Context,val keyboardState:WorkspaceKeyboardState=Work
         setFontSize(font,false)
         setFontFile(settingsStore.load().fontFile)
     }
-    fun bind(session:TerminalSession?) {
-        if(session==null){terminal.cancelGestureDrag();terminal.stopTextSelectionMode(true)}
-        if(session!=null && terminal.mTermSession!==session) {
-            // A session stopped before its first layout must never launch on a later rebind.
-            if(Workspace.attempt.phase==ConnectionPhase.FINISHED && session.emulator==null)return
-            try {terminal.attachSession(session)} catch(e:RuntimeException) {
-                session.requestStop()
-                Workspace.owner?.fail("终端启动失败：${e.message}")
-                return
-            }
+    private var directEmulator:com.termux.terminal.TerminalEmulator?=null
+    private var directSize=0L
+    private var directAccent=0
+    private val directPressedText=mutableMapOf<Int,String>()
+    private fun vk(code:Int)=when(code){
+        in KeyEvent.KEYCODE_A..KeyEvent.KEYCODE_Z->65+code-KeyEvent.KEYCODE_A
+        in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9->48+code-KeyEvent.KEYCODE_0
+        in KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_9->96+code-KeyEvent.KEYCODE_NUMPAD_0
+        KeyEvent.KEYCODE_SEMICOLON->186;KeyEvent.KEYCODE_EQUALS->187;KeyEvent.KEYCODE_COMMA->188
+        KeyEvent.KEYCODE_MINUS->189;KeyEvent.KEYCODE_PERIOD->190;KeyEvent.KEYCODE_SLASH->191
+        KeyEvent.KEYCODE_GRAVE->192;KeyEvent.KEYCODE_LEFT_BRACKET->219;KeyEvent.KEYCODE_BACKSLASH->220
+        KeyEvent.KEYCODE_RIGHT_BRACKET->221;KeyEvent.KEYCODE_APOSTROPHE->222
+        KeyEvent.KEYCODE_NUMPAD_MULTIPLY->106;KeyEvent.KEYCODE_NUMPAD_ADD->107
+        KeyEvent.KEYCODE_NUMPAD_SUBTRACT->109;KeyEvent.KEYCODE_NUMPAD_DOT->110;KeyEvent.KEYCODE_NUMPAD_DIVIDE->111
+        KeyEvent.KEYCODE_ENTER,KeyEvent.KEYCODE_NUMPAD_ENTER->13
+        KeyEvent.KEYCODE_TAB->9;KeyEvent.KEYCODE_ESCAPE->27;KeyEvent.KEYCODE_DEL->8
+        KeyEvent.KEYCODE_INSERT->45;KeyEvent.KEYCODE_FORWARD_DEL->46;KeyEvent.KEYCODE_SPACE->32
+        KeyEvent.KEYCODE_DPAD_LEFT->37;KeyEvent.KEYCODE_DPAD_UP->38;KeyEvent.KEYCODE_DPAD_RIGHT->39;KeyEvent.KEYCODE_DPAD_DOWN->40
+        KeyEvent.KEYCODE_MOVE_HOME->36;KeyEvent.KEYCODE_MOVE_END->35;KeyEvent.KEYCODE_PAGE_UP->33;KeyEvent.KEYCODE_PAGE_DOWN->34
+        in KeyEvent.KEYCODE_F1..KeyEvent.KEYCODE_F12->112+code-KeyEvent.KEYCODE_F1
+        KeyEvent.KEYCODE_CTRL_LEFT,KeyEvent.KEYCODE_CTRL_RIGHT->17
+        KeyEvent.KEYCODE_ALT_LEFT,KeyEvent.KEYCODE_ALT_RIGHT->18
+        KeyEvent.KEYCODE_SHIFT_LEFT,KeyEvent.KEYCODE_SHIFT_RIGHT->16
+        else->0
+    }
+    private fun directPhysical(code:Int,e:KeyEvent,down:Boolean):Boolean {
+        val connection=Workspace.direct?.takeIf{it.screen!=null}?:return false
+        if(code==KeyEvent.KEYCODE_BACK || e.isSystem)return false
+        if(e.action==KeyEvent.ACTION_MULTIPLE && e.characters!=null){connection.text(e.characters,modifierState?.mask?:0);modifierState?.consume();return true}
+        var physicalMods=0
+        val rightAlt=e.metaState and KeyEvent.META_ALT_RIGHT_ON!=0
+        if(!rightAlt && e.isCtrlPressed)physicalMods=physicalMods or 1;if(!rightAlt && e.isAltPressed)physicalMods=physicalMods or 4;if(e.isShiftPressed)physicalMods=physicalMods or 16
+        if(!down){if(vk(code)==17)physicalMods=physicalMods and 1.inv();if(vk(code)==18)physicalMods=physicalMods and 4.inv();if(vk(code)==16)physicalMods=physicalMods and 16.inv()}
+        val mods=physicalMods or (modifierState?.mask?:0)
+        var unicode=e.getUnicodeChar(e.metaState and KeyEvent.META_CTRL_MASK.inv() and (KeyEvent.META_ALT_LEFT_ON or KeyEvent.META_ALT_ON).inv())
+        if(unicode and android.view.KeyCharacterMap.COMBINING_ACCENT!=0){
+            if(down){if(directAccent!=0)connection.text(String(Character.toChars(directAccent)),mods);directAccent=unicode and android.view.KeyCharacterMap.COMBINING_ACCENT_MASK}
+            return true
         }
-        if(session?.emulator!=null)terminal.onScreenUpdated()
+        if(down && directAccent!=0 && unicode>0){
+            val composed=android.view.KeyCharacterMap.getDeadChar(directAccent,unicode)
+            if(composed!=0)unicode=composed else connection.text(String(Character.toChars(directAccent)),mods)
+            directAccent=0
+        }
+        var value=if(unicode in 1..0x10ffff)String(Character.toChars(unicode)) else ""
+        if(mods and 1!=0 && vk(code) in 65..90)value=(vk(code)-64).toChar().toString()
+        if(!rightAlt && unicode>0)value=DirectKeys.control(unicode,mods)
+        if(vk(code) in listOf(8,9,13,27))value=DirectKeys.namedText(vk(code),mods)
+        if(down)directPressedText[code]=value else value=directPressedText.remove(code)?:value
+        connection.key(if(rightAlt)0 else vk(code).takeIf{it!=0}?:DirectKeys.virtual(unicode),value,mods,if(down)if(e.repeatCount>0)2 else 1 else 0)
+        if(!down){modifierState?.consume();connection.key(0,"",physicalMods or (modifierState?.mask?:0),0)}
+        return true
+    }
+    private fun showDirect(screen:DirectVtScreen) {
+        val output=object:com.termux.terminal.TerminalOutput(){
+            override fun write(data:ByteArray,offset:Int,count:Int){}
+            override fun titleChanged(old:String?,new:String?){}
+            override fun onCopyTextToClipboard(text:String){}
+            override fun onPasteTextFromClipboard(){}
+            override fun onBell(){}
+            override fun onColorsChanged(){}
+        }
+        val emulator=directEmulator?:com.termux.terminal.TerminalEmulator(output,screen.columns,screen.rows,8,16,screen.rows,TermuxCallbacks()).also{directEmulator=it}
+        emulator.setDirectScreen(screen)
+        terminal.directInput=object:TermuxView.DirectInput {
+            override fun text(codePoint:Int,ctrl:Boolean,alt:Boolean,shift:Boolean){if(!inputEnabled)return;Workspace.direct?.text(String(Character.toChars(codePoint)),(if(ctrl)1 else 0) or (if(alt)4 else 0) or (if(shift)16 else 0))}
+            override fun key(keyCode:Int,modifiers:Int){
+                if(!inputEnabled)return
+                val mods=(if(modifiers and com.termux.terminal.KeyHandler.KEYMOD_CTRL!=0)1 else 0) or (if(modifiers and com.termux.terminal.KeyHandler.KEYMOD_ALT!=0)4 else 0) or (if(modifiers and com.termux.terminal.KeyHandler.KEYMOD_SHIFT!=0)16 else 0)
+                val value=DirectKeys.namedText(vk(keyCode),mods)
+                Workspace.direct?.key(vk(keyCode),value,mods);Workspace.direct?.key(vk(keyCode),value,mods,0);Workspace.direct?.key(0,"",modifierState?.mask?:0,0)
+            }
+            override fun mouse(button: Int, x: Int, y: Int, pressed: Boolean) {
+                if(!inputEnabled)return
+                Workspace.direct?.mouse(
+                    button, x.coerceIn(0, screen.columns - 1), y.coerceIn(0, screen.rows - 1),
+                    pressed, modifierState?.mask ?: 0
+                )
+            }
+            override fun cancelMouse() {
+                Workspace.direct?.cancelMouse(modifierState?.mask ?: 0)
+            }
+            override fun paste(text:String){if(!inputEnabled)return;Workspace.direct?.paste(text)}
+            override fun resize(columns:Int,rows:Int){if(!inputEnabled)return;val value=(columns.toLong() shl 32) or rows.toLong();if(value!=directSize){directSize=value;Workspace.direct?.resize(columns,rows)}}
+        }
+        terminal.attachDirectScreen(emulator, terminal.directInput)
+    }
+    fun bind() {
+        if(!interactionAllowed)return
+        val screen = Workspace.direct?.screen
+        if (screen != null) {
+            showDirect(screen)
+            terminal.onScreenUpdated()
+        } else {
+            terminal.cancelGestureDrag()
+            terminal.stopTextSelectionMode(true)
+            terminal.directInput = null
+            terminal.mEmulator = null
+            directEmulator = null
+            directSize = 0
+            directAccent = 0
+            directPressedText.clear()
+        }
     }
     fun setFontSize(size:Float,persist:Boolean=true) {
         val next=size.coerceIn(8f,24f)
@@ -101,8 +192,22 @@ class TerminalView(context:Context,val keyboardState:WorkspaceKeyboardState=Work
             }
         }
     }
-    private val inputEnabled get()=terminal.mTermSession?.isRunning==true && terminal.mTermSession===Workspace.session && Workspace.attempt.phase==ConnectionPhase.RUNNING
-    fun paste(s:String) { if(inputEnabled)terminal.mTermSession?.emulator?.paste(s) }
+    private var interactionAllowed=true
+    fun setInteractionAllowed(allowed:Boolean) {
+        if(interactionAllowed==allowed)return
+        if(!allowed){
+            terminal.cancelGestureDrag()
+            terminal.stopTextSelectionMode(true)
+            directAccent=0;directPressedText.clear();modifierState?.clear()
+            keyboardState.hide()
+        }
+        interactionAllowed=allowed
+    }
+    override fun dispatchTouchEvent(event:android.view.MotionEvent):Boolean = if(!interactionAllowed)true else super.dispatchTouchEvent(event)
+    override fun dispatchGenericMotionEvent(event:android.view.MotionEvent):Boolean = if(!interactionAllowed)true else super.dispatchGenericMotionEvent(event)
+    override fun dispatchKeyEvent(event:KeyEvent):Boolean = if(!interactionAllowed)true else super.dispatchKeyEvent(event)
+    private val inputEnabled get() = interactionAllowed && Workspace.direct?.screen != null && Workspace.attempt.phase == ConnectionPhase.RUNNING
+    fun paste(text: String) { if (inputEnabled) Workspace.direct?.paste(text) }
     fun text(s:String) { if(!inputEnabled)return;val value=if(modifierState?.shift in 1..2)shiftedAscii(s) else s;value.codePoints().forEach {terminal.inputCodePoint(it,false,false)};modifierState?.consume() }
     fun special(vk:Int,id:Int,s:String="") {
         if(!inputEnabled)return
@@ -126,6 +231,8 @@ class TerminalView(context:Context,val keyboardState:WorkspaceKeyboardState=Work
     override fun onWindowFocusChanged(hasWindowFocus:Boolean) {
         super.onWindowFocusChanged(hasWindowFocus)
         keyboard.focusChanged(hasWindowFocus)
+        if(inputEnabled)Workspace.direct?.focus(hasWindowFocus)
+        if(!hasWindowFocus){directAccent=0;directPressedText.clear()}
     }
     override fun onDetachedFromWindow() {
         backgroundJob?.cancel()

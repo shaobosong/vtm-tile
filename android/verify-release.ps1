@@ -29,8 +29,11 @@ if (!($badging | Where-Object { $_.StartsWith($package) }) -or
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 [IO.Compression.ZipFile]::ExtractToDirectory($apk, (Join-Path $work 'apk'))
 $libs = Join-Path $work 'apk/lib/arm64-v8a'
-foreach ($name in @('libtermux.so','libvtm_launcher.so','libvtm_tile_exec.so','libssh_exec.so')) {
+foreach ($name in @('libvtm_directvt.so')) {
     if (!(Test-Path "$libs/$name")) { throw "APK is missing $name" }
+}
+foreach ($name in @('libvtm_tile_exec.so','libvtmclient.so','libtermux.so','libssh_exec.so','libvtm_launcher.so')) {
+    if (Test-Path "$libs/$name") { throw "APK still contains the retired gateway: $name" }
 }
 if (!(Get-ChildItem "$work/apk/assets/licenses" -File -Recurse -ErrorAction SilentlyContinue)) { throw 'APK is missing third-party licenses.' }
 foreach ($lib in Get-ChildItem $libs -Filter '*.so') {

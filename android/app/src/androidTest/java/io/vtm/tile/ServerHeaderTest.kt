@@ -19,7 +19,7 @@ class ServerHeaderTest {
     @get:Rule val compose=createComposeRule()
     @Test fun longChineseProfileNameFitsAndStillOpensDetails() {
         val name="生产工作区配置名称用于验证窄屏下长标题仍然可以点击查看连接详情"
-        var profile by mutableStateOf<Profile?>(Profile(name,"2001:db8::1",2222,"alice","vtm-tile"))
+        var profile by mutableStateOf<Profile?>(Profile(name,"2001:db8::1",2222,"alice",remotePin="dev-session"))
         var details=0
         compose.setContent {
             MaterialTheme {
@@ -46,7 +46,7 @@ class ServerHeaderTest {
         compose.setContent {
             MaterialTheme(colorScheme=if(dark)darkColorScheme()else lightColorScheme()){
                 Column(Modifier.width(320.dp).height(height)){
-                    ServerHeader(Profile("test","server.example",2222,"alice","vtm-tile"),{details++}){
+                    ServerHeader(Profile("test","server.example",2222,"alice",remotePin="dev-session"),{details++}){
                         IconButton(onClick={}){Text("⋮",color=MaterialTheme.colorScheme.onSurface)}
                     }
                     AndroidView(factory={TerminalView(it)},modifier=Modifier.weight(1f).fillMaxWidth().clipToBounds().testTag("remote-view"))

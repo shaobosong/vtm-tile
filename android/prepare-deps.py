@@ -22,7 +22,7 @@ def prepare():
     for name, commit in pins.items():
         source = ROOT / 'external/android' / name
         if not (source / '.git').exists():
-            raise RuntimeError('Initialize dependencies: git submodule update --init --recursive')
+            raise RuntimeError(f'Initialize dependency: git submodule update --init external/android/{name}')
         if git('rev-parse', 'HEAD', cwd=source).decode().strip() != commit:
             raise RuntimeError(f'{name}: checkout differs from android/dependencies.json')
         if git('status', '--porcelain', cwd=source).strip():

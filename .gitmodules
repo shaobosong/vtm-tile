@@ -1,15 +1,6 @@
 [submodule "external/android/termux"]
 	path = external/android/termux
 	url = https://github.com/termux/termux-app.git
-[submodule "external/android/openssh"]
-	path = external/android/openssh
-	url = https://github.com/openssh/openssh-portable.git
-[submodule "external/android/openssl"]
-	path = external/android/openssl
-	url = https://github.com/openssl/openssl.git
-[submodule "external/android/zlib"]
-	path = external/android/zlib
-	url = https://github.com/madler/zlib.git
 [submodule "external/android/lua"]
 	path = external/android/lua
 	url = https://github.com/lua/lua.git

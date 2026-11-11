@@ -66,65 +66,59 @@ class MainActivity:ComponentActivity() {
         var terminal by remember {mutableStateOf<TerminalView?>(null)}
         val modifiers=remember{Modifiers()}
         val attempt=Workspace.attempt
+        val interactive=Workspace.connected && attempt.phase==ConnectionPhase.RUNNING && Workspace.direct?.screen!=null
+        var displayedGeneration by remember {mutableStateOf<Long?>(null)}
+        val viewGeneration=if(interactive)attempt.generation else displayedGeneration
+        SideEffect { if(interactive)displayedGeneration=attempt.generation else if(attempt.phase==ConnectionPhase.IDLE){displayedGeneration=null;terminal=null} }
+        val allowInput=interactive && !showSettings && !showDetails
         LaunchedEffect(attempt.generation,attempt.phase){modifiers.clear();if(attempt.phase==ConnectionPhase.FINISHED){showDetails=false}}
         LaunchedEffect(Workspace.connected){if(!Workspace.connected){modifiers.clear();showDetails=false}}
         BoxWithConstraints(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
         val maxBarHeight=(maxHeight*.35f).coerceAtLeast(81.dp)
-        Column(Modifier.fillMaxSize().padding(if(Workspace.connected) 0.dp else 24.dp)) {
-            if(Workspace.connected)ServerHeader(Workspace.profile,onDetails={showDetails=true}){
-                WorkspaceActionsMenu(
-                    onToggleKeyboard={terminal?.toggleKeyboard()},
-                    onPaste={val clip=getSystemService(android.content.ClipboardManager::class.java).primaryClip;clip?.getItemAt(0)?.coerceToText(this@MainActivity)?.let{terminal?.paste(it.toString())}},
-                    onSettings={showSettings=true},onDetails={showDetails=true},
-                    onDisconnect={Workspace.disconnect(this@MainActivity)}
-                )
-            } else Row(Modifier.fillMaxWidth().padding(vertical=8.dp),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
-                Column(Modifier.weight(1f)){
-                    Text("VTM Tile",style=if(Workspace.connected)MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineLarge)
-                    Text(Workspace.status,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=if(Workspace.connected)1 else Int.MAX_VALUE,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        if(attempt.phase!=ConnectionPhase.IDLE) {
+            Column(Modifier.fillMaxSize()) {
+                ServerHeader(Workspace.profile ?: attempt.profile?.let{Profile.from(it)},onDetails={if(allowInput)showDetails=true}) {
+                    WorkspaceActionsMenu(enabled=allowInput,onToggleKeyboard={terminal?.toggleKeyboard()},
+                        onPaste={val clip=getSystemService(android.content.ClipboardManager::class.java).primaryClip;clip?.getItemAt(0)?.coerceToText(this@MainActivity)?.let{terminal?.paste(it.toString())}},
+                        onSettings={showSettings=true},onDetails={showDetails=true},onDisconnect={Workspace.disconnect(this@MainActivity)})
                 }
-                TextButton(onClick={showSettings=true}){Text("设置")}
-            }
-            if(Workspace.connected) {
-                key(attempt.generation) { AndroidView(factory={TerminalView(it,Workspace.keyboardState).also {terminal=it}},update={Workspace.revision;it.terminal.setTerminalFit(settings.terminalFit);it.terminal.setTerminalGestureDrag(settings.terminalGestureDrag);it.bind(Workspace.session);it.setFontSize(settings.font,false);it.setFontFile(settings.fontFile);it.setWorkspaceBackground(settings.background);it.modifierState=modifiers},modifier=Modifier.weight(1f).fillMaxWidth().clipToBounds()) }
+                key(viewGeneration) { AndroidView(factory={TerminalView(it,Workspace.keyboardState).also {terminal=it}},update={Workspace.revision;it.setInteractionAllowed(allowInput);it.terminal.setTerminalFit(settings.terminalFit);it.terminal.setTerminalGestureDrag(settings.terminalGestureDrag);if(interactive)it.bind();it.setFontSize(settings.font,false);it.setFontFile(settings.fontFile);it.setWorkspaceBackground(settings.background);it.modifierState=modifiers},modifier=Modifier.weight(1f).fillMaxWidth().clipToBounds()) }
                 ShortcutBar(keyLayout,modifiers,onKey={key->when(key.id){
                     "keyboard"->terminal?.toggleKeyboard()
                     "paste"->{val clip=getSystemService(android.content.ClipboardManager::class.java).primaryClip;clip?.getItemAt(0)?.coerceToText(this@MainActivity)?.let{terminal?.paste(it.toString())}}
                     "disconnect"->Workspace.disconnect(this@MainActivity)
                     else->if(key.isTextInput)terminal?.text(key.text) else terminal?.special(key.vk,key.keyId,key.text)
-                }},modifier=Modifier.heightIn(max=maxBarHeight).verticalScroll(rememberScrollState()),repeatHz=settings.repeatHz,enabled=!showSettings && !showDetails && attempt.phase==ConnectionPhase.RUNNING,onDismissHandlerChanged={terminal?.beforeKeyboardBack=it})
-            } else Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-                val localReason=LocalConnection.unavailable(this@MainActivity)
-                LocalProfilesPanel(localStore,!Workspace.busy,localReason){profile->
-                    Workspace.connect(this@MainActivity,profile)
+                }},modifier=Modifier.heightIn(max=maxBarHeight).verticalScroll(rememberScrollState()),repeatHz=settings.repeatHz,enabled=allowInput,onDismissHandlerChanged={terminal?.beforeKeyboardBack=it})
+            }
+        } else Box(Modifier.fillMaxSize(),contentAlignment=androidx.compose.ui.Alignment.TopCenter) {
+            Column(Modifier.widthIn(max=720.dp).fillMaxSize().padding(horizontal=24.dp)) {
+                if(attempt.phase==ConnectionPhase.IDLE) {
+                    Row(Modifier.fillMaxWidth().padding(top=16.dp),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
+                        Text("VTM Tile",Modifier.weight(1f),style=MaterialTheme.typography.headlineMedium)
+                        TextButton(onClick={showSettings=true}){Text("设置")}
+                    }
+                    LocalProfilesPanel(localStore,!Workspace.busy,LocalConnection.unavailable(this@MainActivity)){Workspace.connect(this@MainActivity,it)}
                 }
-                if(Workspace.busy)TextButton(onClick={Workspace.disconnect(this@MainActivity)}){Text("取消连接")}
+            }
+        }
+        if(attempt.phase!=ConnectionPhase.IDLE && !interactive && !showSettings) {
+            key(attempt.generation) { ConnectionFlowScreen(attempt,Workspace.stage,!Workspace.busy && Workspace.owner==null,
+                    Workspace.authentication,Workspace.hostKeyRequest,
+                    onCancel={Workspace.disconnect(this@MainActivity)},
+                    onRetry={attempt.profile?.let { original ->
+                        val latest=localStore.load().items.firstOrNull{it.id==original.id} ?: original
+                        Workspace.connect(this@MainActivity,latest)
+                    }},
+                    onAuthenticate={request,values->if(Workspace.authentication===request){request.answer(values);Workspace.authentication=null;if(values==null)Workspace.disconnect(this@MainActivity)}},
+                    onTrust={request,allow->if(Workspace.hostKeyRequest===request){request.answer(allow);Workspace.hostKeyRequest=null;if(!allow)Workspace.disconnect(this@MainActivity)}})
             }
         }
         if(showSettings){
             WorkspaceSettings(settings,onSave={store.save(it);modifiers.clear();showSettings=false},onDismiss={showSettings=false},previewWidth=maxWidth)
         }
         }
-        Workspace.hostKeyRequest?.let { request ->
-            HostKeyConfirmationDialog(request.info) { allow ->
-                if(Workspace.hostKeyRequest===request){
-                    request.answer(allow)
-                    Workspace.hostKeyRequest=null
-                }
-            }
-        }
-        if(showDetails && Workspace.connected)Workspace.profile?.let{p->AlertDialog(onDismissRequest={showDetails=false},title={Text("连接详情")},text={androidx.compose.foundation.text.selection.SelectionContainer{Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
-            Text(p.name,style=MaterialTheme.typography.titleMedium)
-            Text("服务器：${p.host}\n端口：${p.port}\n用户：${p.user}")
-            Text("连接命令",style=MaterialTheme.typography.labelMedium);Text(p.command)
-        }}},confirmButton={TextButton(onClick={showDetails=false}){Text("完成")}})}
-        // Settings keep their draft and focus until explicitly saved or dismissed.
-        if(attempt.phase==ConnectionPhase.FINISHED && !showSettings) {
-            key(attempt.generation) {
-                ConnectionEndedDialog(attempt.profile?.name.orEmpty(),attempt.reason.orEmpty(),!Workspace.busy,
-                    onExit={Workspace.disconnect(this@MainActivity)},
-                    onReconnect={if(Workspace.attempt.generation==attempt.generation && Workspace.attempt.phase==ConnectionPhase.FINISHED && !Workspace.busy && !showSettings)attempt.profile?.let{Workspace.connect(this@MainActivity,it)}})
-            }
+        if(showDetails && Workspace.connected)Workspace.profile?.let{profile->
+            ConnectionDetailsDialog(profile){showDetails=false}
         }
 
     }

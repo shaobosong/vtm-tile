@@ -4,6 +4,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.util.UUID
@@ -49,8 +50,10 @@ class LocalProfileUiTest {
     @Test fun cancelDoesNotSaveDraft() {
         var saved:LocalProfile?=null;var dismissed=false
         compose.setContent {MaterialTheme{LocalProfileEditor(LocalProfile.default().copy(host="example.test",user="test"),{dismissed=true},{saved=it;null})}}
+        compose.onNodeWithText("返回").assertDoesNotExist()
         compose.onNodeWithTag("local-profile-name").performTextReplacement("新名称")
         compose.onNodeWithText("取消").performClick()
+        compose.onNodeWithText("放弃修改").performClick()
         compose.runOnIdle{assertTrue(dismissed);assertNull(saved)}
     }
     @Test fun rejectsEmptyNameAndSavesCorrectedDraft() {
@@ -77,6 +80,8 @@ class LocalProfileUiTest {
             compose.onNodeWithTag("local-profile-launch").assertIsDisplayed()
             val card=compose.onNodeWithTag("local-profile-card-${profile.id}").fetchSemanticsNode().boundsInRoot
             val button=compose.onNodeWithTag("local-profile-launch").fetchSemanticsNode().boundsInRoot
+            val pixels=compose.onNodeWithTag("local-profile-card-${profile.id}").captureToImage().toPixelMap()
+            assertEquals(workspaceColors(dark).secondaryContainer,pixels[pixels.width/2,8])
             assertEquals(card.left,button.left,1f);assertEquals(card.right,button.right,1f)
             assertTrue(button.top>=card.bottom)
         } finally {
@@ -85,5 +90,37 @@ class LocalProfileUiTest {
     }
     @Test fun lightCardsFitNarrowScreen()=narrowCards(false)
     @Test fun darkCardsFitNarrowScreen()=narrowCards(true)
+
+    @Test fun freshInstallOffersOneSetupActionWithoutConnecting() {
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val root=File(context.cacheDir,"profile-empty-"+UUID.randomUUID())
+        try {
+            compose.setContent {MaterialTheme {
+                Column {LocalProfilesPanel(LocalProfileStore(root),true,null,{error("Must not connect")})}
+            }}
+            compose.onNodeWithText("添加 SSH 连接").assertIsDisplayed().performClick()
+            compose.onNodeWithText("新建连接").assertIsDisplayed()
+            compose.onNodeWithTag("local-profile-name").assertIsDisplayed()
+        } finally {
+            File(root,"profiles.json").delete();File(root,"profiles.tmp").delete();root.delete()
+        }
+    }
+    @Test fun longListKeepsTheMainActionVisibleAndSelectionDoesNotConnect() {
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val root=File(context.cacheDir,"profile-list-"+UUID.randomUUID())
+        try {
+            val store=LocalProfileStore(root)
+            repeat(20){store.save(LocalProfile(id="server-$it",name="服务器 $it",host="example.test",user="test"))}
+            compose.setContent {MaterialTheme {
+                Column {LocalProfilesPanel(store,true,null,{error("Selection must not connect")})}
+            }}
+            compose.onNodeWithTag("local-profile-launch").assertIsDisplayed()
+            compose.onNodeWithTag("local-profile-card-server-0").performClick()
+            compose.onNodeWithTag("local-profile-launch").assertIsDisplayed()
+            compose.runOnIdle{assertEquals("server-0",store.load().selectedId)}
+        } finally {
+            File(root,"profiles.json").delete();File(root,"profiles.tmp").delete();root.delete()
+        }
+    }
 
 }

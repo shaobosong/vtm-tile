@@ -10,7 +10,7 @@ $sdk = Get-VtmSdk
 $ndk = Get-VtmNdk
 $gradle = Get-VtmGradle
 $env:VTM_PYTHON = Get-VtmPython
-Get-VtmBash | Out-Null
+
 $cmake = Resolve-VtmTool VTM_CMAKE cmake.exe
 Assert-VtmVersion $cmake @('--version') 'cmake version (\d+\.\d+\.\d+)' ([version]'3.22')
 $ninja = Resolve-VtmTool VTM_NINJA ninja.exe
@@ -37,8 +37,6 @@ if ($Configuration -eq 'Release') {
 }
 $preparedSources = & $env:VTM_PYTHON "$PSScriptRoot/prepare-deps.py"
 if ($LASTEXITCODE) { throw 'Android dependency preparation failed' }
-$clang = Join-Path $ndk 'toolchains/llvm/prebuilt/windows-x86_64/bin/clang++.exe'
-$clangC = Join-Path $ndk 'toolchains/llvm/prebuilt/windows-x86_64/bin/clang.exe'
 $readelf = Join-Path $ndk 'toolchains/llvm/prebuilt/windows-x86_64/bin/llvm-readelf.exe'
 function Test-NativeElf([string]$Path) {
     $report = & $readelf -W -l -d $Path
@@ -50,27 +48,22 @@ function Test-NativeElf([string]$Path) {
     }
     $report | Set-Content "$Path.elf-report.txt"
 }
-foreach ($abi in $Abis) {
-    $triple = if ($abi -eq 'arm64-v8a') {'aarch64-linux-android26'} elseif ($abi -eq 'x86_64') {'x86_64-linux-android26'} else {throw "Unsupported ABI $abi"}
-    $dest = Join-Path $PSScriptRoot "app/src/main/jniLibs/$abi"
-    New-Item -ItemType Directory -Force $dest | Out-Null
-    & $clangC "--target=$triple" -x c -std=c11 -O2 -fPIC -shared '-Wl,-z,max-page-size=16384' "$preparedSources/termux/terminal-emulator/src/main/jni/termux.c" -o "$dest/libtermux.so"
-    if ($LASTEXITCODE) { throw 'Termux PTY native build failed' }
-    Test-NativeElf "$dest/libtermux.so"
-}
-# Reuse the existing Termux build, installed as executable native resources.
 if ('arm64-v8a' -in $Abis) {
-    & "$PSScriptRoot/ssh/build.ps1"
-    & "$PSScriptRoot/../termux/build.ps1"
-    if ($LASTEXITCODE) { throw 'Local VTM build failed' }
-    $localDist = Join-Path $PSScriptRoot '../termux/dist/arm64-v8a'
-    Copy-Item "$localDist/vtm-tile" "$PSScriptRoot/app/src/main/jniLibs/arm64-v8a/libvtm_tile_exec.so"
-    & $clang '--target=aarch64-linux-android26' -std=c++17 -O2 -fPIE -pie -static-libstdc++ '-Wl,-z,max-page-size=16384' "$PSScriptRoot/app/src/main/cpp/local_launcher.cpp" -o "$PSScriptRoot/app/src/main/jniLibs/arm64-v8a/libvtm_launcher.so"
-    if ($LASTEXITCODE) { throw 'Local launcher build failed' }
-    Test-NativeElf "$PSScriptRoot/app/src/main/jniLibs/arm64-v8a/libvtm_launcher.so"
+
+    $nativeBuild = Join-Path $PSScriptRoot 'build/directvt-native'
+    & $cmake -S "$PSScriptRoot/app/src/main/cpp" -B $nativeBuild -G Ninja "-DCMAKE_MAKE_PROGRAM=$ninja" "-DCMAKE_TOOLCHAIN_FILE=$ndk/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DANDROID_STL=c++_static "-DVTM_LUA_SOURCE=$preparedSources/lua" -DCMAKE_BUILD_TYPE=Release
+    if ($LASTEXITCODE) { throw 'DirectVT native configure failed' }
+    & $cmake --build $nativeBuild --parallel 2
+    if ($LASTEXITCODE) { throw 'DirectVT native library build failed' }
+    New-Item -ItemType Directory -Force "$PSScriptRoot/app/src/main/jniLibs/arm64-v8a" | Out-Null
+    Copy-Item "$nativeBuild/libvtm_directvt.so" "$PSScriptRoot/app/src/main/jniLibs/arm64-v8a/libvtm_directvt.so"
+    Test-NativeElf "$PSScriptRoot/app/src/main/jniLibs/arm64-v8a/libvtm_directvt.so"
     $licenseDest = Join-Path $PSScriptRoot 'app/build/generated/localAssets/licenses'
     New-Item -ItemType Directory -Force $licenseDest | Out-Null
-    Get-ChildItem "$localDist/LICENSE*","$localDist/COPYING*","$localDist/THIRD-PARTY.txt" | Copy-Item -Destination $licenseDest
+    Copy-Item "$PSScriptRoot/../LICENSE" "$licenseDest/LICENSE-vtm.txt"
+    Copy-Item "$preparedSources/lua/lua.h" "$licenseDest/LICENSE-lua.txt"
+    Copy-Item "$ndk/NOTICE.toolchain" "$licenseDest/LICENSE-ndk-toolchain.txt"
+
 }
 Push-Location $PSScriptRoot
 try {

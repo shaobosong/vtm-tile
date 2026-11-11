@@ -17,11 +17,11 @@ class SettingsConnectionEndedTest {
 
     @Before fun prepare() {
         compose.runOnIdle {
-            check(Workspace.owner==null && Workspace.session==null && Workspace.pending==null && !Workspace.busy)
+            check(Workspace.owner==null && Workspace.pending==null && !Workspace.busy)
             store=WorkspaceSettingsStore(compose.activity)
             originalSettings=store.load()
             originalAttempt=Workspace.attempt
-            Workspace.attempt=ConnectionAttempt().start(LocalProfile(name="测试连接"))
+            Workspace.attempt=ConnectionAttempt()
         }
     }
 
@@ -36,6 +36,7 @@ class SettingsConnectionEndedTest {
         // Keep simulated time frozen so this Activity test cannot start a real reconnect.
         compose.mainClock.autoAdvance=false
         compose.runOnIdle {
+            if(Workspace.attempt.phase==ConnectionPhase.IDLE)Workspace.attempt=Workspace.attempt.start(LocalProfile(name="测试连接"))
             Workspace.attempt=Workspace.attempt.finish(Workspace.attempt.generation,"测试连接中断")
         }
         compose.mainClock.advanceTimeByFrame()
@@ -70,7 +71,7 @@ class SettingsConnectionEndedTest {
         compose.mainClock.advanceTimeByFrame()
         compose.onNodeWithText("工作区设置").assertDoesNotExist()
         compose.onNodeWithText("连接已结束").assertIsDisplayed()
-        compose.onNodeWithText("重新连接（5s）").assertIsEnabled()
+        compose.onNodeWithText("重新连接").assertIsEnabled()
         compose.runOnIdle {assertEquals(originalSettings.terminalFit,store.load().terminalFit)}
     }
 
@@ -80,14 +81,14 @@ class SettingsConnectionEndedTest {
         compose.mainClock.advanceTimeByFrame()
         compose.onNodeWithText("工作区设置").assertDoesNotExist()
         compose.onNodeWithText("连接已结束").assertIsDisplayed()
-        compose.onNodeWithText("重新连接（5s）").assertIsEnabled()
+        compose.onNodeWithText("重新连接").assertIsEnabled()
         compose.runOnIdle {assertEquals(!originalSettings.terminalFit,store.load().terminalFit)}
     }
 
     @Test fun finishedAttemptWithoutSettingsShowsReconnectImmediately() {
         finishAttempt()
         compose.onNodeWithText("连接已结束").assertIsDisplayed()
-        compose.onNodeWithText("重新连接（5s）").assertIsEnabled()
+        compose.onNodeWithText("重新连接").assertIsEnabled()
     }
 
     @Test fun clearedAttemptDoesNotShowStaleReconnectAfterSettingsClose() {

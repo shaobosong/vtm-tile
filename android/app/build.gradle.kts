@@ -38,11 +38,11 @@ android {
         }
     }
     defaultConfig {
-        applicationId = "io.vtm.tile"; minSdk = 28; targetSdk = 36; versionCode = 22; versionName = "0.10.12"
+        applicationId = "io.vtm.tile"; minSdk = 28; targetSdk = 36; versionCode = 34; versionName = "0.13.3"
         ndk { abiFilters += listOf("arm64-v8a") }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
-    packaging { jniLibs { excludes += "**/libvtmclient.so"; useLegacyPackaging = true; keepDebugSymbols += listOf("**/libvtm_tile_exec.so","**/libssh_exec.so") } }
+    packaging { jniLibs { excludes += listOf("**/libvtmclient.so","**/libvtm_tile_exec.so","**/libtermux.so","**/libssh_exec.so","**/libvtm_launcher.so"); useLegacyPackaging = true; keepDebugSymbols += listOf("**/libvtm_directvt.so") } }
     sourceSets.getByName("main").assets.srcDir("build/generated/localAssets")
     sourceSets.getByName("main").assets.srcDir("../licenses")
     buildFeatures { compose = true }
@@ -52,6 +52,7 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
     testImplementation("org.json:json:20240303")
+    testImplementation("org.apache.sshd:sshd-core:2.16.0")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("junit:junit:4.13.2")
     androidTestImplementation(platform("androidx.compose:compose-bom:2025.08.01"))
@@ -60,5 +61,6 @@ dependencies {
     implementation(platform("androidx.compose:compose-bom:2025.08.01"))
     implementation("androidx.activity:activity-compose:1.10.1")
     implementation("androidx.compose.material3:material3")
-    testImplementation("com.github.mwiede:jsch:2.28.8")
+    implementation("com.github.mwiede:jsch:2.28.8")
+    implementation("org.bouncycastle:bcprov-jdk18on:1.86")
 }

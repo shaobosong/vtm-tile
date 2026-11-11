@@ -1,32 +1,36 @@
 # VTM Tile Android SSH Terminal
 
-0.10.0 使用 Termux 原版终端组件替换自绘 DirectVT 客户端，应用继续作为纯 SSH 客户端，仅支持 Android 9+ arm64。通过内置 VTM 网关和 OpenSSH 连接远端，不再启动本地 Tile 服务端，不再提供默认本地工作区、通用命令参数、启动脚本或本地高级配置入口。
+0.13.3 使用基于 Termux View 的 DirectVT 专用客户端，支持 Android 9+ arm64。Java SSH 库在应用内建立连接，DirectVT JNI 核心直接收发结构化事件和字符网格。认证通过原生表单完成。View、Renderer、输入法、手势与 Java 屏幕状态适配继续使用 Termux 组件。
+
+本版移除新建／编辑连接页顶部的返回入口，底部取消和系统返回继续处理未保存修改。连接结束弹窗将“复制详情”移到诊断内容下方并更名为“复制”，保持右对齐及固定底部操作，移除“技术详情”标题。连接详情不再展示命令，改为展示本次连接使用的远端会话 pin；未指定时显示“默认会话（未指定 pin）”。
 
 ## 使用
 
 1. 新建或编辑配置集，填写服务器地址、SSH 端口（默认 22）和用户名。
 2. 可选填写远端会话 pin。它对应远端 `vtm-tile -p pin`，不是 SSH 端口，也不是本地会话。
 3. 选择交互式密码或导入私钥。私钥在保存配置时存入应用私有目录；移除操作在保存后生效。密码和私钥口令只在连接画面中输入，不保存。
-4. 点击“连接工作区”，在交互终端核对主机指纹并完成认证。已记录主机密钥变化时连接会拒绝，不会自动覆盖信任记录。
+4. 点击“连接工作区”，按提示核对主机指纹并完成认证。已记录主机密钥变化时连接会拒绝，不会自动覆盖信任记录。
 5. 认证后进入远端 VTM。远端必须能通过 SSH 执行兼容的 `vtm-tile`；本版不安装远端程序，不支持自定义远端 shell 命令。
 6. 设置中的“保持 CPU 唤醒”默认关闭，开启并保存后，连接服务仅在 SSH 终端运行时持有 CPU 唤醒锁，断开后释放；不会保持屏幕常亮，可能增加耗电。此开关不能保证后台连接，系统仍可能限制应用执行或网络访问。如切后台后断连，请检查系统的后台活动或应用启动管理设置；长时间关屏使用时，也可检查电池优化设置。CPU 唤醒、系统电池优化豁免和允许后台活动是不同机制，不同设备可能需要分别配置，均不能保证连接始终不中断。“系统电池优化设置”按钮打开系统电池优化页面，不可用时回退到应用详情页；页面显示的“已豁免／未豁免”仅反映系统电池优化状态，不代表后台活动权限。关闭开关不会撤销已设置的系统电池或后台管理策略。
 
 目标命令等价于：
 
 ```sh
-vtm-tile ssh -p 22 user@host vtm-tile
-vtm-tile ssh -p 22 user@host vtm-tile -p remote-pin
+ssh -T -p 22 user@host vtm-tile
+ssh -T -p 22 user@host vtm-tile -p remote-pin
 ```
 
-应用实际补充了主机校验、已知主机文件、私钥及超时参数。SSH 不分配远端 PTY（-T）。APK 的 Termux TerminalSession 创建本地 PTY，运行内置 Termux 构建的 vtm-tile ssh；内置 VTM 处理远端 DirectVT，并向本地 PTY 输出终端序列。Termux terminal-emulator / terminal-view 负责解析、绘制和输入，APK 不再自行解码字符网格。界面出现不等同于远端认证完成，认证过程以画面提示为准。
+应用使用 mwiede/JSch 2.28.8 和 Bouncy Castle 1.86，通过无 PTY 的 SSH exec channel 执行远端 vtm-tile。stdin/stdout 承载 DirectVT 二进制数据，stderr 单独保留诊断。密码、私钥口令和服务器交互式挑战使用原生表单，主机指纹确认通过应用回调完成。首个有效网格到达后显示工作区。
 
-断开仅终止本次网关及其 SSH 子进程，远端会话保留。断网、认证失败、远端退出或启动失败后，应用显示“连接已结束”弹窗：选择“退出”返回连接列表，选择“重新连接”沿用本次配置及远端 pin，在旧进程退出并释放资源后创建新的终端、VTM 和 SSH 进程。不会向旧会话发送 Enter，也不会自动重试；密码和私钥口令仍按正常认证流程输入。应用内主动断开或取消连接直接返回列表。Android 和厂商后台进程限制仍适用。
+断开关闭本次 SSH channel、Session 和流。重新连接在旧连接释放后创建新的连接代次。连接失败显示原因及远端诊断，可退出或手动重连。前台服务和 CPU 唤醒设置继续管理连接生命周期。
 
-APK 通过 `VTM_ANDROID_CONNECTION_MANAGED=1` 接管内置 VTM 的退出交互，并关闭 Termux 终端组件的退出按键提示。普通 Termux CLI 保留 Esc / Enter 提示。
+应用负责连接结束交互和认证请求的取消。
 
 ## 配置与文件
 
 配置集继续支持新建、复制、编辑、重命名、删除及上次选择恢复。复制时复制关联私钥，删除配置时删除其关联私钥。私钥权限为 0600；SSH 数据目录为 0700。信任记录位于应用私有 `files/ssh/known_hosts`，应用禁止备份。
+
+当前 Java SSH 适配明确拒绝使用 known_hosts 中的 @cert-authority 主机 CA 信任记录。普通及哈希主机密钥记录继续使用原文件。
 
 旧的首页远程连接资料迁入新配置集，并提取兼容的远端 `-p pin`；旧自定义命令仍保留在原始记录中但不执行。旧本地配置原始字段和 HOME 文件保留，作为缺少 SSH 目标的草稿，填写目标后才能连接。原本地脚本和高级配置不再生效。
 
@@ -51,14 +55,13 @@ APK 通过 `VTM_ANDROID_CONNECTION_MANAGED=1` 接管内置 VTM 的退出交互�
 Windows 构建通过环境变量和 PATH 查找独立工具，不要求安装 Unity，也不要求工具位于同一个目录。`-SharedRoot` 已移除。开始前初始化依赖：
 
 ```powershell
-git submodule update --init --recursive
+git submodule update --init external/android/termux external/android/lua
 $env:JAVA_HOME = 'D:\tools\jdk-17'
 $env:ANDROID_HOME = 'D:\Android\Sdk'
 $env:ANDROID_NDK_HOME = 'D:\Android\Sdk\ndk\27.2.12479018'
 $env:GRADLE_HOME = 'D:\tools\gradle-9.3.1'
 # 以下可省略，脚本会从 PATH 查找对应可执行文件。
 $env:VTM_PYTHON = 'D:\tools\python\python.exe'
-$env:VTM_BASH = 'D:\msys64\usr\bin\bash.exe'
 $env:VTM_CMAKE = 'D:\tools\cmake\bin\cmake.exe'
 $env:VTM_NINJA = 'D:\tools\ninja\ninja.exe'
 ./android/build.ps1
@@ -68,9 +71,9 @@ $env:VTM_NINJA = 'D:\tools\ninja\ninja.exe'
 
 SDK 优先读取 `ANDROID_HOME`，兼容旧变量 `ANDROID_SDK_ROOT`；两者同时设置时必须一致。NDK 必须指定具体版本目录，不会自动挑选 SDK 中的最新版本。显式指定了无效路径时直接失败，不回退到其他安装。构建开始时显示实际工具路径并校验版本。
 
-SSH 构建需要 MSYS2 Bash 及其中的 make、perl、cygpath、sed、awk、grep；仅有 Git Bash 或 WSL Bash 不够，见 [SSH 构建说明](ssh/README.md)。Termux、OpenSSH、OpenSSL、zlib 和 Lua 从固定 commit 的 submodule 导出，并在构建副本中应用有序补丁，见 [依赖维护](patches/README.md)。客户端静态链接非系统依赖，以原生安装资源方式打包。
+Android 构建使用 JDK、Gradle、Python、CMake、Ninja 和 NDK。Termux Java 组件和 Lua 从固定 submodule 导出。SSH 与加密依赖通过固定的 Maven 版本引入，许可证随 APK 提供。
 
-SSH 会记录所用 NDK 和构建脚本标识。旧缓存未记录身份或工具链发生变化时，脚本会拒绝复用，并提示需要移开的完整源码副本和 SSH 输出目录；手动移开后重新构建即可。脚本不自动删除缓存。
+依赖准备脚本验证源码提交及补丁并导出构建副本。Android 原生构建产物为 DirectVT JNI 库。
 
 产物为 `app/build/outputs/apk/debug/app-debug.apk`，使用开发签名。原生 ELF 必须通过动态依赖和 16 KB 页对齐检查。第三方许可证包含在 APK 的 `assets/licenses`。
 
@@ -95,17 +98,27 @@ Release 执行应用及 terminal-emulator 的 JVM 测试、release lint、签名
 - `SHA256SUMS`
 - `verification.txt`（签名指纹、APK 哈希、ELF 检查报告）
 
-正式包应用标识继续使用 `io.vtm.tile`，当前版本为 0.10.12（22），支持 Android 9+ arm64。正式签名与开发签名不同；若设备上仍安装着使用旧包名 `io.vtm.tile` 的调试版，安装正式版前需自行卸载它，卸载会清除其私有配置与导入文件；新包名 `io.vtm.tile.debug` 的调试版无需卸载。构建脚本不会卸载应用。后续正式升级保持包名和签名一致，并提高 versionCode。可使用 `adb install -r <APK路径>` 安装正式版；本流程不上传 GitHub 或商店。真机安装与 SSH 连接仍需单独验收。
+正式包应用标识继续使用 `io.vtm.tile`，当前版本为 0.13.3（34），支持 Android 9+ arm64。正式签名与开发签名不同；若设备上仍安装着使用旧包名 `io.vtm.tile` 的调试版，安装正式版前需自行卸载它，卸载会清除其私有配置与导入文件；新包名 `io.vtm.tile.debug` 的调试版无需卸载。构建脚本不会卸载应用。后续正式升级保持包名和签名一致，并提高 versionCode。可使用 `adb install -r <APK路径>` 安装正式版；本流程不上传 GitHub 或商店。真机安装与 SSH 连接仍需单独验收。
 
 ## 验证边界
 
-构建执行 APK 和设备测试包构建、JVM 单元测试与 lint。单元测试覆盖必填 SSH 目标、端口与远端 pin、命令参数隔离、配置持久化、私钥复制和删除、旧配置草稿，以及深浅配色对比度。
+构建执行 APK 和设备测试包构建、JVM 单元测试与 lint。单元测试覆盖必填 SSH 目标、端口与远端 pin、命令参数隔离、配置持久化、私钥复制和删除、旧配置草稿，以及深浅配色对比度。 SSH 单元测试覆盖信任记录、密钥变化拒绝、认证请求取消和加密私钥。
 
 设备仍需验收：APK 安装目录执行、内置 SSH 路径映射、首次指纹确认及密钥变化拒绝、密码和加密私钥认证、远端首帧与中文输入、尺寸调整、网络断开、后台恢复及退出后的子进程清理。覆盖较新 Android 与 16 KB 页设备；没有设备证据不能宣称运行验收通过。
 
 真实 VTM 测试必须遵守根目录 `AGENTS.md`，显式指定唯一 `codex-test-…` 远端 pin。旧 Python 测试中未隔离的清理逻辑禁止执行。旧 DirectVT JNI、设备连接测试和 Windows JNI 集成测试入口已移除。终端回放与上游模拟器测试不创建进程；真实连接验收必须单独提供隔离 fixture。编辑页和布局设备测试不启动工作区进程。
 
 ## 终端替换与验收
+
+0.12.0 将 OpenSSH 子进程、launcher 和 Termux PTY 替换为应用内 Java SSH 连接，使用原生认证表单。原有配置、私钥和 known_hosts 原地兼容。
+
+0.11.3 将 I-bar 的色块高亮补齐到完整双宽字素的两个可见格。
+
+0.11.2 在 DirectVT 快照中清除网格内部未配对的双宽字素半片，保留背景和边缘裁切片段。完整的双宽字素共享方块或下划线光标覆盖范围，弱化文字使用 Termux 的 DIM 绘制。
+
+0.11.1 修正换位置点按时的 DirectVT 鼠标事件顺序，并将选区「发送」接入 DirectVT 拖动。绘制和复制按远端字素片段坐标跳过空白条带，保留每格背景及有效裁切片段。
+
+0.11.0 引入 DirectVT JNI 客户端和 Termux 只读屏幕适配层。主工作区不再经过 ANSI 生成/解析；OpenSSH ELF、认证 PTY 及主机指纹确认保留。颜色、基础样式、字素及矩阵占格直接来自远端；不声明支持 Termux 绘制层之外的所有 DirectVT 图形效果。协议与网格使用内存回放验证，本地 socket 模拟 SSH 的设备测试不启动真实工作区。真实设备的认证、手势、选择及 Codex 换行需要使用独立测试 pin 验收。原 Kitty 尝试保存在 stash 4a76fe56674d950add10330ac7ea014c1789fcee，本实现未应用该改动。
 
 0.10.12 统一添加按键、更换按键和键盘气泡的目录顺序：参照美式键盘由上至下、从左至右，配对括号 ()、[]、{}、<> 优先相邻；断开、粘贴、键盘三个应用操作放在最后。保留现有 64 个按键的 ID、输入和图标，不调整用户已保存或默认快捷栏的顺序；气泡继续采用四行紧凑网格，不新增分组标题或留白。
 
@@ -125,11 +138,11 @@ Release 执行应用及 terminal-emulator 的 JVM 测试、release lint、签名
 
 0.10.4 起，工作区软键盘由会话级用户状态统一控制，初始关闭；底部“键盘”快捷键与右上角“更多操作 → 切换键盘”切换同一状态。菜单和弹窗关闭后保持用户原来的选择，系统返回键关闭后不自动重新打开。关闭状态下终端不创建 IME 输入连接，实体键盘仍正常处理；配置表单保留正常的输入法行为。旧菜单延迟标记、View 待执行状态和独立窗口策略已移除，未为具体弹窗添加关闭补丁。
 
-上游固定为 Termux v0.118.3，提交及本地补丁记录见 [patches/README.md](patches/README.md)。采用其终端触控、选择复制、IME、备用屏幕及鼠标报告行为；现有快捷键栏通过终端接口输入。字体大小沿用原 appearance.font（dp），配色使用 Termux 默认色。运行中的会话由前台服务持有，Activity 重建只重新绑定 View。终端输出不被用作 SSH 认证成功判据；进程退出后保留终端内容供查看，通过“断开连接”返回配置页。
+上游固定为 Termux v0.118.3，提交及本地补丁记录见 [patches/README.md](patches/README.md)。复用其触控、选择复制和 IME，工作区输入经适配接口发送 DirectVT 事件。字体大小沿用原 appearance.font（dp），工作区颜色来自远端。运行中的会话由前台服务持有，Activity 重建只重新绑定 View。首个有效 DirectVT 网格到达后显示工作区。
 
-本次验证不启动真实工作区：构建 APK / androidTest 包、应用 JVM 测试、上游 terminal-emulator JVM 测试、lint，以及 libtermux.so / libvtm_launcher.so 的 ELF 检查。新增 TerminalReplayTest 用分片 UTF-8 流验证中文、组合字符、样式序列、备用屏幕切换和括号粘贴；上游测试覆盖具体终端属性。
+本次验证不启动真实工作区：构建 APK / androidTest 包、应用 JVM 测试、上游 terminal-emulator JVM 测试、lint，以及 libvtm_directvt.so 的 ELF 检查。新增 TerminalReplayTest 用分片 UTF-8 流验证中文、组合字符、样式序列、备用屏幕切换和括号粘贴；上游测试覆盖具体终端属性。
 
-真机仍须使用隔离 pin，与 Termux 对照同一 VTM 版本、远端会话、字体、配色及行列数，检查中文、框线、样式、IME、复制粘贴、鼠标、窗口尺寸、键盘、旋转、后台恢复、密码/密钥认证及退出回收。没有真机证据不宣称通过。能力边界以 Termux 支持的终端协议为准。
+真机仍须使用隔离 pin，与原客户端对照同一 VTM 版本、远端会话、字体、配色及行列数，检查中文、框线、样式、IME、复制粘贴、鼠标、窗口尺寸、键盘、旋转、后台恢复、密码/密钥认证及退出回收。还需验证 Codex 中 Ctrl+J、Enter、Ctrl+Enter、Ctrl+I/Tab 与 Ctrl+M/Enter 的区分。没有真机证据不宣称通过。
 
 内置字形数据移植自 Windows Terminal cbc857bdf7749981890c5b561ee44ea31948bfb1 的 BuiltinGlyphs.cpp，使用 MIT 许可；来源、版权与许可随 APK 的 assets/licenses 一并提供。实现统一在 BuiltinGlyphData / BuiltinGlyphRenderer 中，原框线专用实现已移除。设备渲染测试可在应用缓存目录生成 builtin-glyph-atlas.png 字形图谱。
 
@@ -137,4 +150,4 @@ Release 执行应用及 terminal-emulator 的 JVM 测试、release lint、签名
 
 “长按与连击拖动”设置默认关闭。开启并保存后，长按或第二次及后续连击按住可直接拖动 VTM；普通单指滑动仍滚屏，双指仍缩放。关闭时恢复长按选区及菜单发送。多指介入、失焦、取消及切换会话时释放左键；未启用拖动报告时保持原有 Termux 手势。
 
-构建前运行 `git submodule update --init --recursive`。第三方源码和补丁管理见 [依赖说明](patches/README.md)。
+构建前运行 `git submodule update --init external/android/termux external/android/lua`。第三方源码和补丁管理见 [依赖说明](patches/README.md)。

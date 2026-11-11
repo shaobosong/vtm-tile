@@ -1,0 +1,700 @@
+--- /dev/null
++++ b/terminal-view/src/main/java/com/termux/view/GridGeometry.java
+@@ -0,0 +1,24 @@
++package com.termux.view;
++
++/** Shared viewport pixel boundaries for DirectVT painting, picking and selection. */
++public final class GridGeometry {
++    private GridGeometry() {}
++
++    // Extrapolate outside the viewport too: a clipped glyph may start off screen.
++    public static int edge(int index, int extent, int cells) {
++        return (int) Math.round(index * (double) extent / cells);
++    }
++
++    public static int cellAt(float pixel, int extent, int cells) {
++        if (extent <= 0 || cells <= 0) return 0;
++        if (pixel < 0) return -1;
++        if (pixel >= extent) return cells;
++        int low = 0, high = cells;
++        while (low < high) {
++            int middle = (low + high + 1) >>> 1;
++            if (edge(middle, extent, cells) <= pixel) low = middle;
++            else high = middle - 1;
++        }
++        return low;
++    }
++}
+--- /dev/null
++++ b/terminal-emulator/src/main/java/com/termux/terminal/DirectScreen.java
+@@ -0,0 +1,58 @@
++package com.termux.terminal;
++/** Read-only DirectVT screen. Cell geometry comes from the remote frame. */
++public abstract class DirectScreen extends TerminalBuffer {
++ public final int columns,rows;
++ public DirectScreen(int columns,int rows){super(columns,rows,rows);this.columns=columns;this.rows=rows;}
++ public abstract String text(int i);
++ public abstract int foreground(int i);
++ public abstract int background(int i);
++ public abstract int effects(int i);
++ public abstract int width(int i);
++ public abstract int height(int i);
++ public abstract int offsetX(int i);
++ public abstract int offsetY(int i);
++ /** Zero offsets represent strips with colors but no glyph ink. */
++ public final boolean hasGlyph(int index) {
++  int x = offsetX(index), y = offsetY(index);
++  return x >= 1 && x <= width(index) && y >= 1 && y <= height(index) && !text(index).isEmpty();
++ }
++ private boolean matchesFragment(int index, int neighbor, int dx, int dy) {
++  return hasGlyph(neighbor) && offsetX(neighbor) == offsetX(index) + dx
++      && offsetY(neighbor) == offsetY(index) + dy && width(neighbor) == width(index)
++      && height(neighbor) == height(index) && text(neighbor).equals(text(index));
++ }
++ public final int selectionColumn(int column,int row,boolean end){
++  column=Math.max(0,Math.min(columns-1,column));row=Math.max(0,Math.min(rows-1,row));
++  int index = row * columns + column;
++  if (!hasGlyph(index)) return column;
++  int step = end ? 1 : -1;
++  for (int next = column + step; next >= 0 && next < columns; next += step) {
++   if (!matchesFragment(index, row * columns + next, next - column, 0)) break;
++   column = next;
++   index += step;
++  }
++  return column;
++ }
++ @Override public String getSelectedText(int x1,int y1,int x2,int y2){return getSelectedText(x1,y1,x2,y2,true,false);}
++ @Override public String getSelectedText(int x1,int y1,int x2,int y2,boolean join){return getSelectedText(x1,y1,x2,y2,join,false);}
++ @Override public String getSelectedText(int x1,int y1,int x2,int y2,boolean join,boolean full){
++  StringBuilder value=new StringBuilder();
++  for(int y=Math.max(0,y1);y<=Math.min(rows-1,y2);y++){
++   int left=y==y1?Math.max(0,x1):0,right=y==y2?Math.min(columns-1,x2):columns-1;
++   StringBuilder line=new StringBuilder();
++   for (int x = left; x <= right; x++) {
++    int index = y * columns + x;
++    if (!hasGlyph(index)) {
++     line.append(' ');
++    } else if (!(x > left && matchesFragment(index, index - 1, -1, 0))
++        && !(y > Math.max(0, y1) && (y - 1 != y1 || x >= x1)
++            && matchesFragment(index, index - columns, 0, -1))) {
++     line.append(text(index));
++    }
++   }
++   while(line.length()>0 && line.charAt(line.length()-1)==' ')line.setLength(line.length()-1);
++   value.append(line);
++   if(y<Math.min(rows-1,y2))value.append('\n');
++  }return value.toString();
++ }
++}
+--- a/terminal-emulator/src/main/java/com/termux/terminal/TerminalEmulator.java
++++ b/terminal-emulator/src/main/java/com/termux/terminal/TerminalEmulator.java
+@@ -341,6 +341,11 @@
+         setCursorBlinkState(true);
+     }
+ 
++    public void setDirectScreen(DirectScreen screen) {
++        mScreen=screen;mColumns=screen.columns;mRows=screen.rows;
++        doDecSetOrReset(true,1002);
++        doDecSetOrReset(false,25);
++    }
+     public TerminalBuffer getScreen() {
+         return mScreen;
+     }
+--- a/terminal-emulator/src/main/java/com/termux/terminal/TerminalBuffer.java
++++ b/terminal-emulator/src/main/java/com/termux/terminal/TerminalBuffer.java
+@@ -8,7 +8,7 @@
+  * <p>
+  * See {@link #externalToInternalRow(int)} for how to map from logical screen rows to array indices.
+  */
+-public final class TerminalBuffer {
++public class TerminalBuffer {
+ 
+     TerminalRow[] mLines;
+     /** The length of {@link #mLines}. */
+--- a/terminal-emulator/src/main/java/com/termux/terminal/TextStyle.java
++++ b/terminal-emulator/src/main/java/com/termux/terminal/TextStyle.java
+@@ -46,7 +46,7 @@
+     /** Normal foreground and background colors and no effects. */
+     final static long NORMAL = encode(COLOR_INDEX_FOREGROUND, COLOR_INDEX_BACKGROUND, 0);
+ 
+-    static long encode(int foreColor, int backColor, int effect) {
++    public static long encode(int foreColor, int backColor, int effect) {
+         long result = effect & 0b111111111;
+         if ((0xff000000 & foreColor) == 0xff000000) {
+             // 24-bit color.
+--- a/terminal-view/src/main/java/com/termux/view/TerminalView.java
++++ b/terminal-view/src/main/java/com/termux/view/TerminalView.java
+@@ -48,6 +48,15 @@
+     /** Log terminal view key and IME events. */
+     private static boolean TERMINAL_VIEW_KEY_LOGGING_ENABLED = false;
+ 
++    public interface DirectInput {
++        void text(int codePoint,boolean ctrl,boolean alt,boolean shift);
++        void key(int keyCode,int modifiers);
++        void mouse(int button,int x,int y,boolean pressed);
++        void cancelMouse();
++        void resize(int columns,int rows);
++        void paste(String text);
++    }
++    public DirectInput directInput;
+     /** The currently displayed terminal session, whose emulator is {@link #mEmulator}. */
+     public TerminalSession mTermSession;
+     /** Our terminal emulator whose session is {@link #mTermSession}. */
+@@ -138,11 +147,22 @@
+         super(context, attributes);
+         ViewConfiguration config = ViewConfiguration.get(context);
+         mDragState = new GestureDragState(config.getScaledTouchSlop(), config.getScaledDoubleTapSlop(),
+-            ViewConfiguration.getLongPressTimeout(), ViewConfiguration.getDoubleTapTimeout(), (x,y,pressed,moved) -> {
+-                if (mEmulator == null) return;
+-                MotionEvent event = MotionEvent.obtain(0,0,MotionEvent.ACTION_MOVE,x,y,0);
+-                try { sendMouseEventCode(event, moved ? TerminalEmulator.MOUSE_LEFT_BUTTON_MOVED : TerminalEmulator.MOUSE_LEFT_BUTTON, pressed); }
+-                finally { event.recycle(); }
++            ViewConfiguration.getLongPressTimeout(), ViewConfiguration.getDoubleTapTimeout(), new GestureDragState.Output() {
++                @Override public void mouse(float x, float y, boolean pressed, boolean moved) {
++                    if (mEmulator == null) return;
++                    MotionEvent event = MotionEvent.obtain(0, 0, MotionEvent.ACTION_MOVE, x, y, 0);
++                    try {
++                        sendMouseEventCode(event, moved ? TerminalEmulator.MOUSE_LEFT_BUTTON_MOVED
++                            : TerminalEmulator.MOUSE_LEFT_BUTTON, pressed);
++                    } finally {
++                        event.recycle();
++                    }
++                }
++
++                @Override public void cancel(float x, float y) {
++                    if (directInput != null) directInput.cancelMouse();
++                    else GestureDragState.Output.super.cancel(x, y);
++                }
+             });
+         mGestureRecognizer = new GestureAndScaleRecognizer(context, new GestureAndScaleRecognizer.Listener() {
+ 
+@@ -301,6 +321,36 @@
+      *
+      * @param session The {@link TerminalSession} this view will be displaying.
+      */
++    public void copyToClipboard(String text) {
++        if (directInput == null && mTermSession != null) {
++            mTermSession.onCopyTextToClipboard(text);
++        } else {
++            ClipboardManager clipboard = (ClipboardManager)getContext().getSystemService(Context.CLIPBOARD_SERVICE);
++            clipboard.setPrimaryClip(ClipData.newPlainText("工作区", text));
++        }
++    }
++    public void pasteFromClipboard() {
++        if (directInput == null) {
++            if (mTermSession != null) mTermSession.onPasteTextFromClipboard();
++            return;
++        }
++        ClipboardManager clipboard = (ClipboardManager)getContext().getSystemService(Context.CLIPBOARD_SERVICE);
++        ClipData clip = clipboard.getPrimaryClip();
++        if (clip != null && clip.getItemCount() > 0) {
++            directInput.paste(clip.getItemAt(0).coerceToText(getContext()).toString());
++        }
++    }
++    public void attachDirectScreen(TerminalEmulator emulator, DirectInput input) {
++        if (mEmulator != emulator) {
++            cancelGestureDrag();
++            stopTextSelectionMode(true);
++        }
++        mTermSession = null;
++        mEmulator = emulator;
++        directInput = input;
++        updateSize();
++    }
++
+     public boolean attachSession(TerminalSession session) {
+         if (session == mTermSession) return false;
+         cancelGestureDrag();
+@@ -414,6 +464,13 @@
+                     if (mClient.readShiftKey())
+                         codePoint = Character.toUpperCase(codePoint);
+ 
++                    if(directInput!=null && (codePoint==10 || codePoint==13 || codePoint==9 || codePoint==8 || codePoint==127)) {
++                        boolean ctrl=mClient.readControlKey();
++                        int mods=(ctrl?KeyHandler.KEYMOD_CTRL:0)|(mClient.readAltKey()?KeyHandler.KEYMOD_ALT:0)|(mClient.readShiftKey()?KeyHandler.KEYMOD_SHIFT:0);
++                        int key=(codePoint==10 || codePoint==13)?KeyEvent.KEYCODE_ENTER:codePoint==9?KeyEvent.KEYCODE_TAB:KeyEvent.KEYCODE_DEL;
++                        if(!mClient.onCodePoint(codePoint,ctrl,mTermSession))directInput.key(key,mods);
++                        continue;
++                    }
+                     boolean ctrlHeld = false;
+                     if (codePoint <= 31 && codePoint != 27) {
+                         if (codePoint == '\n') {
+@@ -551,8 +608,8 @@
+      * @return Array with the column and row.
+      */
+     public int[] getColumnAndRow(MotionEvent event, boolean relativeToScroll) {
+-        int column = terminalFit ? (int) Math.floor(event.getX() / getCellWidth()) : (int) (event.getX() / mRenderer.mFontWidth);
+-        int row = terminalFit ? (int) Math.floor(event.getY() / getCellHeight()) : (int) ((event.getY() - mRenderer.mFontLineSpacingAndAscent) / mRenderer.mFontLineSpacing);
++        int column = terminalFit ? GridGeometry.cellAt(event.getX(), getWidth(), mEmulator.mColumns) : (int) (event.getX() / mRenderer.mFontWidth);
++        int row = terminalFit ? GridGeometry.cellAt(event.getY(), getHeight(), mEmulator.mRows) : (int) ((event.getY() - mRenderer.mFontLineSpacingAndAscent) / mRenderer.mFontLineSpacing);
+         if (relativeToScroll) {
+             row += mTopRow;
+         }
+@@ -574,7 +631,8 @@
+                 mMouseScrollStartY = y;
+             }
+         }
+-        mEmulator.sendMouseEvent(button, x, y, pressed);
++        if(directInput!=null)directInput.mouse(button,x-1,y-1,pressed);
++        else mEmulator.sendMouseEvent(button, x, y, pressed);
+     }
+ 
+     /** Perform a scroll, either from dragging the screen or by scrolling a mouse wheel. */
+@@ -658,7 +716,7 @@
+                     ClipData.Item clipItem = clipData.getItemAt(0);
+                     if (clipItem != null) {
+                         CharSequence text = clipItem.coerceToText(getContext());
+-                        if (!TextUtils.isEmpty(text)) mEmulator.paste(text.toString());
++                        if (!TextUtils.isEmpty(text)) {if(directInput!=null)directInput.paste(text.toString());else mEmulator.paste(text.toString());}
+                     }
+                 }
+             } else if (mEmulator.isMouseTrackingActive()) { // BUTTON_PRIMARY.
+@@ -669,6 +727,9 @@
+                         break;
+                     case MotionEvent.ACTION_MOVE:
+                         sendMouseEventCode(event, TerminalEmulator.MOUSE_LEFT_BUTTON_MOVED, true);
++                        break;
++                    case MotionEvent.ACTION_CANCEL:
++                        if (directInput != null) directInput.cancelMouse();
+                         break;
+                 }
+             }
+@@ -818,7 +879,9 @@
+         } else if (event.isSystem() && (!mClient.shouldBackButtonBeMappedToEscape() || keyCode != KeyEvent.KEYCODE_BACK)) {
+             return super.onKeyDown(keyCode, event);
+         } else if (event.getAction() == KeyEvent.ACTION_MULTIPLE && keyCode == KeyEvent.KEYCODE_UNKNOWN) {
+-            mTermSession.write(event.getCharacters());
++            if (directInput != null) {
++                event.getCharacters().codePoints().forEach(cp -> inputCodePoint(cp, false, false));
++            } else mTermSession.write(event.getCharacters());
+             return true;
+         }
+ 
+@@ -885,7 +948,7 @@
+                 + leftAltDownFromEvent + ")");
+         }
+ 
+-        if (mTermSession == null) return;
++        if (mTermSession == null && directInput == null) return;
+ 
+         // Ensure cursor is shown when a key is pressed down like long hold on (arrow) keys
+         if (mEmulator != null)
+@@ -894,7 +957,9 @@
+         final boolean controlDown = controlDownFromEvent || mClient.readControlKey();
+         final boolean altDown = leftAltDownFromEvent || mClient.readAltKey();
+ 
++        final boolean directShift=mClient.readShiftKey();
+         if (mClient.onCodePoint(codePoint, controlDown, mTermSession)) return;
++        if (directInput!=null) { directInput.text(codePoint,controlDown,altDown,directShift); return; }
+ 
+         if (controlDown) {
+             if (codePoint >= 'a' && codePoint <= 'z') {
+@@ -943,6 +1008,7 @@
+ 
+     /** Input the specified keyCode if applicable and return if the input was consumed. */
+     public boolean handleKeyCode(int keyCode, int keyMod) {
++        if(directInput!=null){directInput.key(keyCode,keyMod);return true;}
+         // Ensure cursor is shown when a key is pressed down like long hold on (arrow) keys
+         if (mEmulator != null)
+             mEmulator.setCursorBlinkState(true);
+@@ -1017,12 +1083,13 @@
+     public void updateSize() {
+         int viewWidth = getWidth();
+         int viewHeight = getHeight();
+-        if (viewWidth == 0 || viewHeight == 0 || mTermSession == null) return;
++        if (viewWidth == 0 || viewHeight == 0 || (mTermSession == null && directInput == null)) return;
+ 
+         // Set to 80 and 24 if you want to enable vttest.
+         int newColumns = Math.max(4, (int) (viewWidth / mRenderer.mFontWidth));
+         int newRows = Math.max(4, (viewHeight - (terminalFit ? 0 : mRenderer.mFontLineSpacingAndAscent)) / mRenderer.mFontLineSpacing);
+ 
++        if(directInput!=null){directInput.resize(newColumns,newRows);return;}
+         if (mEmulator == null || (newColumns != mEmulator.mColumns || newRows != mEmulator.mRows)) {
+             mTermSession.updateSize(newColumns, newRows, (int) mRenderer.getFontWidth(), mRenderer.getFontLineSpacing());
+             mEmulator = mTermSession.getEmulator();
+@@ -1089,22 +1156,22 @@
+     }
+ 
+     public int getCursorX(float x) {
+-        return terminalFit ? (int) Math.floor(x / getCellWidth()) : (int) (x / mRenderer.mFontWidth);
++        return terminalFit ? GridGeometry.cellAt(x, getWidth(), mEmulator.mColumns) : (int) (x / mRenderer.mFontWidth);
+     }
+ 
+     public int getCursorY(float y) {
+-        return terminalFit ? (int) Math.floor(y / getCellHeight()) + mTopRow : (int) (((y - 40) / mRenderer.mFontLineSpacing) + mTopRow);
++        return terminalFit ? GridGeometry.cellAt(y, getHeight(), mEmulator.mRows) + mTopRow : (int) (((y - 40) / mRenderer.mFontLineSpacing) + mTopRow);
+     }
+ 
+     public int getPointX(int cx) {
+         if (cx > mEmulator.mColumns) {
+             cx = mEmulator.mColumns;
+         }
+-        return Math.round(cx * getCellWidth());
++        return terminalFit ? GridGeometry.edge(cx, getWidth(), mEmulator.mColumns) : Math.round(cx * getCellWidth());
+     }
+ 
+     public int getPointY(int cy) {
+-        return Math.round((cy - mTopRow) * getCellHeight());
++        return terminalFit ? GridGeometry.edge(cy - mTopRow, getHeight(), mEmulator.mRows) : Math.round((cy - mTopRow) * getCellHeight());
+     }
+ 
+     public int getTopRow() {
+@@ -1124,7 +1191,7 @@
+     @Override
+     public void autofill(AutofillValue value) {
+         if (value.isText()) {
+-            mTermSession.write(value.getTextValue().toString());
++            if(directInput!=null)directInput.paste(value.getTextValue().toString());else mTermSession.write(value.getTextValue().toString());
+         }
+ 
+         resetAutoFill();
+@@ -1446,7 +1513,11 @@
+         int[] sel = new int[4];
+         mTextSelectionCursorController.getSelectors(sel);
+         cancelGestureDrag();
+-        if (!mEmulator.sendMouseDrag(sel[2]+1,sel[0]+1,sel[3]+1,sel[1]+1)) return false;
++        if (directInput != null) {
++            directInput.mouse(TerminalEmulator.MOUSE_LEFT_BUTTON, sel[2], sel[0], true);
++            directInput.mouse(TerminalEmulator.MOUSE_LEFT_BUTTON_MOVED, sel[3], sel[1], true);
++            directInput.mouse(TerminalEmulator.MOUSE_LEFT_BUTTON, sel[3], sel[1], false);
++        } else if (!mEmulator.sendMouseDrag(sel[2]+1,sel[0]+1,sel[3]+1,sel[1]+1)) return false;
+         stopTextSelectionMode(true);
+         return true;
+     }
+@@ -1514,6 +1585,7 @@
+ 
+     public void stopTextSelectionMode(boolean force) {
+         if (mTextSelectionCursorController != null && mTextSelectionCursorController.hide(force)) {
++            removeCallbacks(mShowFloatingToolbar);
+             mClient.copyModeChanged(isSelectingText());
+             invalidate();
+         }
+@@ -1537,6 +1609,8 @@
+     @Override
+     protected void onDetachedFromWindow() {
+         cancelGestureDrag();
++        removeCallbacks(mShowFloatingToolbar);
++        stopTextSelectionMode(true);
+         super.onDetachedFromWindow();
+ 
+         if (mTextSelectionCursorController != null) {
+--- a/terminal-view/src/main/java/com/termux/view/GestureDragState.java
++++ b/terminal-view/src/main/java/com/termux/view/GestureDragState.java
+@@ -2,7 +2,10 @@
+ 
+ /** Single-finger arbitration without Android timers or terminal processes. */
+ public final class GestureDragState {
+-    public interface Output { void mouse(float x, float y, boolean pressed, boolean moved); }
++    public interface Output {
++        void mouse(float x, float y, boolean pressed, boolean moved);
++        default void cancel(float x, float y) { mouse(x, y, false, false); }
++    }
+     private enum Mode { IDLE, PENDING, DRAG, SCROLL, MULTI }
+     private Mode mode = Mode.IDLE;
+     private final float slop2, doubleSlop2;
+@@ -44,8 +47,9 @@
+         chain=click; lastUp=time; lastX=sx; lastY=sy;
+         if(mode!=Mode.SCROLL) mode=Mode.IDLE;
+     }
+-    public void multi() { release(); chain=false; mode=Mode.MULTI; }
+-    public void cancel() { release(); chain=false; mode=Mode.IDLE; }
++    public void multi() { cancelDrag(); chain=false; mode=Mode.MULTI; }
++    public void cancel() { cancelDrag(); chain=false; mode=Mode.IDLE; }
++    private void cancelDrag() { if (mode == Mode.DRAG) output.cancel(x, y); }
+     private void release() { if(mode==Mode.DRAG) output.mouse(x,y,false,false); }
+     public boolean isScrolling() { return mode==Mode.SCROLL; }
+ }
+--- a/terminal-view/src/main/java/com/termux/view/textselection/TextSelectionCursorController.java
++++ b/terminal-view/src/main/java/com/termux/view/textselection/TextSelectionCursorController.java
+@@ -60,18 +60,16 @@
+     @Override
+     public void show(MotionEvent event) {
+         setInitialTextSelectionPosition(event);
+-        mStartHandle.positionAtCursor(mSelX1, mSelY1, true);
+-        mEndHandle.positionAtCursor(mSelX2 + 1, mSelY2, true);
+-
+         selectionEmulator = terminalView.mEmulator;
+         selectionSession = terminalView.mTermSession;
+         selectionBuffer = selectionEmulator.getScreen();
+         selectionColumns = selectionEmulator.mColumns;
+         selectionRows = selectionEmulator.mRows;
+-        mIsSelectingText = true;
+-        setActionModeCallBacks();
+         mShowStartTime = System.currentTimeMillis();
+         mIsSelectingText = true;
++        mStartHandle.positionAtCursor(mSelX1, mSelY1, true);
++        mEndHandle.positionAtCursor(mSelX2 + 1, mSelY2, true);
++        setActionModeCallBacks();
+     }
+ 
+     @Override
+@@ -90,10 +88,9 @@
+         mStartHandle.hide();
+         mEndHandle.hide();
+ 
+-        if (mActionMode != null) {
+-            // This will hide the TextSelectionCursorController
+-            mActionMode.finish();
+-        }
++        ActionMode mode = mActionMode;
++        mActionMode = null;
++        if (mode != null) mode.finish();
+ 
+         mSelX1 = mSelY1 = mSelX2 = mSelY2 = -1;
+         mIsSelectingText = false;
+@@ -164,12 +161,12 @@
+                         break;
+                     case ACTION_COPY:
+                         String selectedText = getSelectedText();
+-                        terminalView.mTermSession.onCopyTextToClipboard(selectedText);
++                        terminalView.copyToClipboard(selectedText);
+                         terminalView.stopTextSelectionMode();
+                         break;
+                     case ACTION_PASTE:
+                         terminalView.stopTextSelectionMode();
+-                        terminalView.mTermSession.onPasteTextFromClipboard();
++                        terminalView.pasteFromClipboard();
+                         break;
+                     case ACTION_MORE:
+                         // We first store the selected text in case TerminalViewClient needs the
+@@ -215,10 +212,10 @@
+ 
+             @Override
+             public void onGetContentRect(ActionMode mode, View view, Rect outRect) {
+-                int x1 = Math.round(mSelX1 * terminalView.mRenderer.getFontWidth());
+-                int x2 = Math.round(mSelX2 * terminalView.mRenderer.getFontWidth());
+-                int y1 = Math.round((mSelY1 - 1 - terminalView.getTopRow()) * terminalView.mRenderer.getFontLineSpacing());
+-                int y2 = Math.round((mSelY2 + 1 - terminalView.getTopRow()) * terminalView.mRenderer.getFontLineSpacing());
++                int x1 = terminalView.getPointX(mSelX1);
++                int x2 = terminalView.getPointX(mSelX2 + 1);
++                int y1 = terminalView.getPointY(mSelY1);
++                int y2 = terminalView.getPointY(mSelY2 + 1);
+ 
+                 if (x1 > x2) {
+                     int tmp = x1;
+@@ -226,11 +223,15 @@
+                     x2 = tmp;
+                 }
+ 
+-                int terminalBottom = terminalView.getBottom();
+-                int top = y1 + mHandleHeight;
++                if (mSelY1 != mSelY2) {
++                    x1 = 0;
++                    x2 = terminalView.getWidth();
++                }
++                int terminalBottom = terminalView.getHeight();
++                int top = y1;
+                 int bottom = y2 + mHandleHeight;
+-                if (top > terminalBottom) top = terminalBottom;
+-                if (bottom > terminalBottom) bottom = terminalBottom;
++                top = Math.max(0, Math.min(top, terminalBottom));
++                bottom = Math.max(top, Math.min(bottom, terminalBottom));
+ 
+                 outRect.set(x1, top, x2, bottom);
+             }
+@@ -323,7 +324,8 @@
+ 
+             // Selection end is inclusive; the handle is rendered one column after it.
+             mSelX2 = Math.min(mSelX2, terminalView.mEmulator.mColumns - 1);
+-            mSelX2 = getValidSelectionEndX(screen.getSelectedText(0, mSelY2,
++            if(screen instanceof com.termux.terminal.DirectScreen)mSelX2=((com.termux.terminal.DirectScreen)screen).selectionColumn(mSelX2,mSelY2,true);
++            else mSelX2 = getValidSelectionEndX(screen.getSelectedText(0, mSelY2,
+                 terminalView.mEmulator.mColumns - 1, mSelY2), mSelX2);
+         }
+ 
+@@ -345,6 +347,7 @@
+     }
+ 
+     private int getValidCurX(TerminalBuffer screen, int cy, int cx) {
++        if(screen instanceof com.termux.terminal.DirectScreen)return ((com.termux.terminal.DirectScreen)screen).selectionColumn(cx,cy,false);
+         String line = screen.getSelectedText(0, cy, cx, cy);
+         if (!TextUtils.isEmpty(line)) {
+             int col = 0;
+--- a/terminal-view/src/main/java/com/termux/view/textselection/TextSelectionHandleView.java
++++ b/terminal-view/src/main/java/com/termux/view/textselection/TextSelectionHandleView.java
+@@ -8,7 +8,6 @@
+ import android.view.MotionEvent;
+ import android.view.View;
+ import android.view.ViewGroup;
+-import android.view.ViewParent;
+ import android.view.WindowManager;
+ import android.widget.PopupWindow;
+ 
+@@ -69,8 +68,9 @@
+         mHandle.setSplitTouchEnabled(true);
+         mHandle.setClippingEnabled(false);
+         mHandle.setWindowLayoutType(WindowManager.LayoutParams.TYPE_APPLICATION_SUB_PANEL);
+-        mHandle.setWidth(ViewGroup.LayoutParams.WRAP_CONTENT);
+-        mHandle.setHeight(ViewGroup.LayoutParams.WRAP_CONTENT);
++        // A render can update the popup before its content's first layout.
++        mHandle.setWidth(mHandleWidth);
++        mHandle.setHeight(mHandleHeight);
+         mHandle.setBackgroundDrawable(null);
+         mHandle.setAnimationStyle(0);
+         mHandle.setEnterTransition(null);
+@@ -153,9 +153,8 @@
+     }
+ 
+     private void moveTo(int x, int y, boolean forceOrientationCheck) {
+-        float oldHotspotX = mHotspotX;
+         checkChangedOrientation(x, forceOrientationCheck);
+-        mPointX = (int) (x - (isShowing() ? oldHotspotX : mHotspotX));
++        mPointX = (int) (x - mHotspotX);
+         mPointY = y;
+ 
+         if (isPositionVisible()) {
+@@ -167,7 +166,7 @@
+                 int x1 = coords[0] + mPointX;
+                 int y1 = coords[1] + mPointY;
+                 if (mHandle != null)
+-                    mHandle.update(x1, y1, getWidth(), getHeight());
++                    mHandle.update(x1, y1, mHandleWidth, mHandleHeight);
+             } else {
+                 show();
+             }
+@@ -205,25 +204,9 @@
+         }
+         mLastTime = millis;
+ 
+-        final TerminalView hostView = terminalView;
+-        final int left = hostView.getLeft();
+-        final int right = hostView.getWidth();
+-        final int top = hostView.getTop();
+-        final int bottom = hostView.getHeight();
+-
+-        if (mTempRect == null) {
+-            mTempRect = new Rect();
+-        }
++        if (mTempRect == null) mTempRect = new Rect();
+         final Rect clip = mTempRect;
+-        clip.left = left + terminalView.getPaddingLeft();
+-        clip.top = top + terminalView.getPaddingTop();
+-        clip.right = right - terminalView.getPaddingRight();
+-        clip.bottom = bottom - terminalView.getPaddingBottom();
+-
+-        final ViewParent parent = hostView.getParent();
+-        if (parent == null || !parent.getChildVisibleRect(hostView, clip, null)) {
+-            return;
+-        }
++        if (!getHostVisibleRect(clip)) return;
+ 
+         if (posX - mHandleWidth < clip.left) {
+             changeOrientation(RIGHT);
+@@ -240,33 +223,22 @@
+             return true;
+         }
+ 
+-        final TerminalView hostView = terminalView;
+-        final int left = 0;
+-        final int right = hostView.getWidth();
+-        final int top = 0;
+-        final int bottom = hostView.getHeight();
+-
+-        if (mTempRect == null) {
+-            mTempRect = new Rect();
+-        }
++        if (mTempRect == null) mTempRect = new Rect();
+         final Rect clip = mTempRect;
+-        clip.left = left + terminalView.getPaddingLeft();
+-        clip.top = top + terminalView.getPaddingTop();
+-        clip.right = right - terminalView.getPaddingRight();
+-        clip.bottom = bottom - terminalView.getPaddingBottom();
+-
+-        final ViewParent parent = hostView.getParent();
+-        if (parent == null || !parent.getChildVisibleRect(hostView, clip, null)) {
+-            return false;
+-        }
+-
+-        final int[] coords = mTempCoords;
+-        hostView.getLocationInWindow(coords);
+-        final int posX = coords[0] + mPointX + (int) mHotspotX;
+-        final int posY = coords[1] + mPointY + (int) mHotspotY;
+-
++        if (!getHostVisibleRect(clip)) return false;
++        final int posX = mPointX + (int) mHotspotX;
++        final int posY = mPointY + (int) mHotspotY;
+         return posX >= clip.left && posX <= clip.right &&
+             posY >= clip.top && posY <= clip.bottom;
++    }
++
++    // Points and visible bounds are both in terminal-local coordinates. Convert to
++    // window coordinates only when showing/updating the popup.
++    private boolean getHostVisibleRect(Rect clip) {
++        if (!terminalView.getLocalVisibleRect(clip)) return false;
++        return clip.intersect(terminalView.getPaddingLeft(), terminalView.getPaddingTop(),
++            terminalView.getWidth() - terminalView.getPaddingRight(),
++            terminalView.getHeight() - terminalView.getPaddingBottom());
+     }
+ 
+     @Override
+--- a/terminal-view/src/main/java/com/termux/view/TerminalRenderer.java
++++ b/terminal-view/src/main/java/com/termux/view/TerminalRenderer.java
+@@ -71,6 +71,10 @@
+     public final void render(TerminalEmulator mEmulator, Canvas canvas, int topRow,
+                              int selectionY1, int selectionY2, int selectionX1, int selectionX2,
+                              int viewportWidth, int viewportHeight, boolean terminalFit) {
++        if(mEmulator.getScreen() instanceof com.termux.terminal.DirectScreen){
++            renderDirect((com.termux.terminal.DirectScreen)mEmulator.getScreen(),canvas,selectionY1,selectionY2,selectionX1,selectionX2,viewportWidth,viewportHeight,terminalFit);
++            return;
++        }
+         int save = canvas.save();
+         try {
+             // Fractional row boundaries must not blend with the backdrop between cells.
+@@ -191,6 +195,57 @@
+             drawTextRun(canvas, line, palette, heightOffset, lastRunStartColumn, columnWidthSinceLastRun, lastRunStartIndex, charsSinceLastRun,
+                 measuredWidthForRun, cursorColor, cursorShape, lastRunStyle, reverseVideo || invertCursorTextColor || lastRunInsideSelection);
+         }
++    }
++
++
++    private void renderDirect(com.termux.terminal.DirectScreen screen,Canvas canvas,int sy1,int sy2,int sx1,int sx2,int viewWidth,int viewHeight,boolean fit) {
++        if(!customBackground)canvas.drawColor(0xff000000);
++        int saved=canvas.save();
++        fit = fit && viewWidth > 0 && viewHeight > 0;
++        // Cell fills/decorations are solid coverage; text has its own AA paint.
++        mBackgroundPaint.setAntiAlias(false);
++        if(fit)canvas.clipRect(0,0,viewWidth,viewHeight);
++        else canvas.translate(0,mFontLineSpacingAndAscent);
++        int[] palette=new int[TextStyle.NUM_INDEXED_COLORS];
++        palette[TextStyle.COLOR_INDEX_BACKGROUND]=0xff000000;
++        for(int row=0;row<screen.rows;row++)for(int col=0;col<screen.columns;col++){
++            int i=row*screen.columns+col;
++            float left=fit ? GridGeometry.edge(col,viewWidth,screen.columns) : col*mFontWidth;
++            float top=fit ? GridGeometry.edge(row,viewHeight,screen.rows) : row*mFontLineSpacing;
++            float right=fit ? GridGeometry.edge(col+1,viewWidth,screen.columns) : (col+1)*mFontWidth;
++            float bottom=fit ? GridGeometry.edge(row+1,viewHeight,screen.rows) : (row+1)*mFontLineSpacing;
++            int cellSave = canvas.save();
++            canvas.clipRect(left, top, right, bottom);
++            boolean hasGlyph = screen.hasGlyph(i);
++            int w = hasGlyph ? screen.width(i) : 1;
++            int h = hasGlyph ? screen.height(i) : 1;
++            int ox = hasGlyph ? screen.offsetX(i) - 1 : 0;
++            int oy = hasGlyph ? screen.offsetY(i) - 1 : 0;
++            if (fit) {
++                // Every fragment uses the same complete glyph matrix, including
++                // off-screen origins. Only its integer cell clip changes.
++                int x1=GridGeometry.edge(col-ox,viewWidth,screen.columns);
++                int y1=GridGeometry.edge(row-oy,viewHeight,screen.rows);
++                int x2=GridGeometry.edge(col-ox+w,viewWidth,screen.columns);
++                int y2=GridGeometry.edge(row-oy+h,viewHeight,screen.rows);
++                canvas.translate(x1,y1);
++                canvas.scale((x2-x1)/(w*mFontWidth),(y2-y1)/(float)mFontLineSpacing);
++            } else {
++                canvas.translate((col-ox)*mFontWidth,(row-oy)*mFontLineSpacing);
++                canvas.scale(1,h);
++            }
++            char[] text = hasGlyph ? screen.text(i).toCharArray() : new char[]{' '};
++            int bg=screen.background(i);if((bg & 0xffffff)==0)bg=TextStyle.COLOR_INDEX_BACKGROUND;else bg|=0xff000000;
++            int effects = hasGlyph ? screen.effects(i) : screen.effects(i) & TextStyle.CHARACTER_ATTRIBUTE_INVERSE;
++            long style = TextStyle.encode(screen.foreground(i) | 0xff000000, bg, effects);
++            boolean selected=row>=sy1 && row<=sy2 && col>=(row==sy1?sx1:0) && col<=(row==sy2?sx2:screen.columns-1);
++            mMeasurePaint.setFakeBoldText((effects & (TextStyle.CHARACTER_ATTRIBUTE_BOLD | TextStyle.CHARACTER_ATTRIBUTE_BLINK)) != 0);
++            mMeasurePaint.setTextSkewX((effects & TextStyle.CHARACTER_ATTRIBUTE_ITALIC) != 0 ? -0.35f : 0f);
++            float measured = mMeasurePaint.measureText(text, 0, text.length);
++            drawTextRun(canvas, text, palette, mFontLineSpacing, 0, w, 0, text.length, measured, 0, 0, style, selected);
++            canvas.restoreToCount(cellSave);
++        }
++        canvas.restoreToCount(saved);
+     }
+ 
+     private void drawTextRun(Canvas canvas, char[] text, int[] palette, float y, int startColumn, int runWidthColumns,

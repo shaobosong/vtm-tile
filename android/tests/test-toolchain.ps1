@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 $savedExitCode = $global:LASTEXITCODE
 . "$PSScriptRoot/../toolchain.ps1"
 $fixture = Join-Path ([IO.Path]::GetTempPath()) ("vtm toolchain " + [guid]::NewGuid().ToString('N'))
-$variables = @('JAVA_HOME','ANDROID_HOME','ANDROID_SDK_ROOT','ANDROID_NDK_HOME','GRADLE_HOME','GRADLE_USER_HOME','VTM_PYTHON','VTM_BASH')
+$variables = @('JAVA_HOME','ANDROID_HOME','ANDROID_SDK_ROOT','ANDROID_NDK_HOME','GRADLE_HOME','GRADLE_USER_HOME','VTM_PYTHON')
 $saved = @{}
 foreach ($name in $variables) { $saved[$name] = [Environment]::GetEnvironmentVariable($name); [Environment]::SetEnvironmentVariable($name, $null) }
 function Check($condition, $message) { if (!$condition) { throw $message } }
@@ -55,10 +55,6 @@ try {
     Check ((Get-VtmGradle) -like '*gradle.bat') 'GRADLE_HOME'
     $env:GRADLE_HOME = Join-Path $fixture 'missing Gradle'
     Reject { Get-VtmGradle } 'Invalid GRADLE_HOME'
-    $env:VTM_BASH = File 'MSYS2/bin/bash.exe'
-    $script:probeFailure = $true
-    Reject { Get-VtmBash } 'failed'
-    $script:probeFailure = $false
     Reject { Get-VtmNdk } 'ANDROID_NDK_HOME'
     $ndk = Join-Path $fixture 'NDK'
     File 'NDK/build/cmake/android.toolchain.cmake' | Out-Null; File 'NDK/source.properties' | Out-Null
@@ -67,16 +63,6 @@ try {
     $env:ANDROID_NDK_HOME = Join-Path $fixture 'missing NDK'
     Check ((Get-VtmNdk $ndk) -eq $ndk) 'Explicit NDK overrides environment'
     Reject { Get-VtmNdk } 'ANDROID_NDK_HOME'
-    $sources = Join-Path $fixture 'sources'; $build = Join-Path $fixture 'outputs'
-    $recipe = File 'build.sh'
-    File 'sources/openssl/Makefile' | Out-Null
-    Reject { Assert-VtmSshCache $sources $build $ndk $recipe } 'unrecorded'
-    # Fresh source tree (no configured Makefiles).
-    $sources = Join-Path $fixture 'fresh sources'
-    Assert-VtmSshCache $sources $build $ndk $recipe
-    Assert-VtmSshCache $sources $build $ndk $recipe
-    [IO.File]::WriteAllText($recipe, 'changed flags')
-    Reject { Assert-VtmSshCache $sources $build $ndk $recipe } 'cache changed'
     # Guard remains before any real key generation, without requiring a toolchain.
     $keyDirectory = Join-Path $fixture 'existing signing'
     File 'existing signing/release.p12' | Out-Null

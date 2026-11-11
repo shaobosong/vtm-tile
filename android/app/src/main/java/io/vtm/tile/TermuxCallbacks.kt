@@ -25,14 +25,14 @@ open class TermuxCallbacks : TerminalSessionClient, TerminalViewClient {
     override fun shouldUseCtrlSpaceWorkaround() = true
     override fun isTerminalViewSelected() = true
     override fun copyModeChanged(copyMode:Boolean) {}
-    override fun onKeyDown(code:Int,e:KeyEvent,session:TerminalSession) = false
+    override fun onKeyDown(code:Int,e:KeyEvent,session:TerminalSession?) = false
     override fun onKeyUp(code:Int,e:KeyEvent) = false
     override fun onLongPress(e:MotionEvent) = false
     override fun readControlKey() = false
     override fun readAltKey() = false
     override fun readShiftKey() = false
     override fun readFnKey() = false
-    override fun onCodePoint(code:Int,ctrl:Boolean,session:TerminalSession) = false
+    override fun onCodePoint(code:Int,ctrl:Boolean,session:TerminalSession?) = false
     override fun onEmulatorSet() {}
     override fun logError(tag:String,message:String) { Log.e(tag,message) }
     override fun logWarn(tag:String,message:String) { Log.w(tag,message) }

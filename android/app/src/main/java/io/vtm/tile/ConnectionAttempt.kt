@@ -13,3 +13,5 @@ internal data class ConnectionAttempt(
     fun finish(id:Long,reason:String)=if(id==generation && phase==ConnectionPhase.RUNNING)copy(phase=ConnectionPhase.FINISHED,reason=reason) else this
     fun cancel()=ConnectionAttempt(generation+1)
 }
+
+internal enum class ConnectionStage { CONNECTING, HOST_KEY, AUTHENTICATION, OPENING, ACTIVE }

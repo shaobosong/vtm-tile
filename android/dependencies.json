@@ -1,7 +1,4 @@
 {
   "termux": "5b657c6adf4304e5198951ce815fe0205dcac29c",
-  "openssh": "d449e662b6b8b8cb20e852d8084c269af1c5e8f1",
-  "openssl": "286ddeaac037533bbdce65b3c689e3f7ffebf0f6",
-  "zlib": "51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf",
   "lua": "6e22fedb74cf0c9b6656e9fce8b7331db847c605"
 }

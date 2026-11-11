@@ -86,22 +86,3 @@ function Get-VtmGradle {
     Assert-VtmVersion $gradle @('--version') 'Gradle (\d+\.\d+(?:\.\d+)?)' ([version]'9.3.1')
     return $gradle
 }
-function Get-VtmBash {
-    $bash = Resolve-VtmTool VTM_BASH bash.exe
-    # Check inside the selected runtime, not Windows PATH (which may contain WSL/Git Bash).
-    Invoke-VtmTool $bash @('-c', 'export PATH=/usr/bin:/bin:$PATH; test -x /usr/bin/pacman.exe || { echo "MSYS2 Bash required" >&2; exit 1; }; for tool in cygpath make perl sed awk grep; do command -v "$tool" >/dev/null || { echo "Missing MSYS2 tool: $tool" >&2; exit 1; }; done') | Out-Null
-    return $bash
-}
-function Assert-VtmSshCache([string]$Sources, [string]$Build, [string]$Ndk, [string]$Recipe) {
-    $stamp = Join-Path $Build 'toolchain.json'
-    $identity = [ordered]@{ Ndk = $Ndk; Revision = (Get-Content "$Ndk/source.properties" -Raw);
-                   Recipe = (Get-FileHash $Recipe -Algorithm SHA256).Hash } | ConvertTo-Json -Compress
-    $configured = @('openssl/Makefile','zlib/configure.log','openssh/Makefile') |
-        Where-Object { Test-Path (Join-Path $Sources $_) }
-    if ((Test-Path $stamp) -and (Get-Content $stamp -Raw).Trim() -ne $identity -or
-        (!(Test-Path $stamp) -and $configured.Count)) {
-        throw "SSH toolchain cache changed or is unrecorded. Move aside the prepared tree $Sources and SSH outputs $Build, then rerun to prepare fresh sources. No files were deleted."
-    }
-    New-Item -ItemType Directory -Force $Build | Out-Null
-    [IO.File]::WriteAllText($stamp, $identity)
-}

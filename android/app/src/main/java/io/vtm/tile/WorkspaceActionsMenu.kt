@@ -10,15 +10,15 @@ import androidx.compose.ui.unit.sp
 
 /** Fixed workspace actions, independent of the user's editable shortcut layout. */
 @Composable internal fun WorkspaceActionsMenu(
-    onToggleKeyboard:()->Unit,onPaste:()->Unit,onSettings:()->Unit,
+    enabled:Boolean=true,onToggleKeyboard:()->Unit,onPaste:()->Unit,onSettings:()->Unit,
     onDetails:()->Unit,onDisconnect:()->Unit
 ) {
     var expanded by remember {mutableStateOf(false)}
     Box {
-        IconButton(onClick={expanded=true},modifier=Modifier.semantics{contentDescription="更多操作"}) {
+        IconButton(enabled=enabled,onClick={expanded=true},modifier=Modifier.semantics{contentDescription="更多操作"}) {
             Text("⋮",fontSize=24.sp,color=MaterialTheme.colorScheme.onSurface)
         }
-        DropdownMenu(expanded,{expanded=false}) {
+        DropdownMenu(expanded && enabled,{expanded=false}) {
             DropdownMenuItem({Text("切换键盘")},{expanded=false;onToggleKeyboard()})
             DropdownMenuItem({Text("粘贴")},{expanded=false;onPaste()})
             DropdownMenuItem({Text("设置")},{expanded=false;onSettings()})
