@@ -42,8 +42,8 @@ import kotlin.math.roundToInt
     DisposableEffect(Unit) {
         onDispose{images.prune(WorkspaceSettingsStore(context).load().background.image)}
     }
-    Column(verticalArrangement=Arrangement.spacedBy(8.dp),modifier=Modifier.testTag("background-settings")) {
-        Text("终端背景",style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.primary)
+    Column(verticalArrangement=Arrangement.spacedBy(8.dp),modifier=Modifier.fillMaxWidth().testTag("background-settings")) {
+        Text("背景",style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.primary)
         FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
             listOf("none" to "默认","color" to "纯色","image" to "自定义图片").forEach{(mode,label)->
                 FilterChip(background.mode==mode,{
@@ -60,11 +60,7 @@ import kotlin.math.roundToInt
         }
         error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
         if(background.mode=="image" && bitmap!=null) {
-            Row(Modifier.fillMaxWidth(),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
-                Text("背景压暗",Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
-                Text("${(background.dim*100).roundToInt()}%",style=MaterialTheme.typography.labelLarge)
-                TextButton(onClick={history.edit{it.copy(background=it.background.copy(dim=.4f))}}){Text("恢复推荐")}
-            }
+            SettingsSliderHeader("背景压暗","${(background.dim*100).roundToInt()}%",{history.edit{it.copy(background=it.background.copy(dim=.4f))}},Modifier.testTag("background-dim-row"))
             SettingsDraftSlider(history,background.dim,{state,v->state.copy(background=state.background.copy(dim=v))},0f..1f,0,
                 Modifier.fillMaxWidth().testTag("background-dim"))
         }

@@ -44,10 +44,8 @@ import kotlin.math.ceil
     val fonts=remember{WorkspaceFonts(context)}
     val styles=remember(draft.fontIds){fonts.styles(draft.fontIds)}
     Column(verticalArrangement=Arrangement.spacedBy(16.dp)) {
-        WorkspaceFontSettings(history,onLoading)
-        WorkspaceBackgroundSettings(history,bitmap)
         Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
-            Text("终端预览",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("终端预览",style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.primary)
             WorkspaceTerminalPreview(draft,bitmap)
             val simulated=listOf("粗体" to 1,"斜体" to 2,"粗斜体" to 3)
                 .filter{(_,i)->styles.bold[i] || styles.italic[i]}.joinToString("、"){it.first}
@@ -57,6 +55,8 @@ import kotlin.math.ceil
             Text("背景仅替换终端默认底色，程序指定的背景色仍会显示。保存后生效。",
                 style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        WorkspaceFontSettings(history,onLoading)
+        WorkspaceBackgroundSettings(history,bitmap)
     }
 }
 

@@ -2,9 +2,11 @@ package io.vtm.tile
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import org.junit.Assert.*
@@ -20,11 +22,15 @@ class FontSettingsUiTest {
         compose.setContent{MaterialTheme{Column(Modifier.verticalScroll(rememberScrollState())){WorkspaceTerminalAppearanceSettings(history,{})}}}
         compose.onNodeWithText("Sample.ttf").assertExists()
         compose.onAllNodesWithTag("terminal-preview").assertCountEquals(1)
-        compose.onNodeWithText("终端背景").assertExists()
+        compose.onNodeWithText("背景").assertExists()
         compose.onNodeWithText("工作域背景").assertDoesNotExist()
         compose.onNodeWithTag("font-preview").assertDoesNotExist()
         compose.onNodeWithTag("background-preview").assertDoesNotExist()
-        compose.onNodeWithTag("font-reset").performClick()
+        resetButton("font-title-row").assert(hasAnyAncestor(hasTestTag("font-title-row")))
+        compose.onNodeWithTag("font-import").assert(hasAnyAncestor(hasTestTag("font-name-row")))
+        assertRightAligned("font-reset","font-title-row")
+        assertRightAligned("font-import","font-name-row")
+        compose.onNodeWithTag("font-reset").performScrollTo().performClick()
         compose.onNodeWithText("默认等宽字体").assertExists()
         compose.runOnIdle {
             assertEquals("missing.font",saved.fontFile)
@@ -34,4 +40,56 @@ class FontSettingsUiTest {
         compose.onNodeWithText("Sample.ttf").assertExists()
         compose.runOnIdle{assertEquals(saved,history.finish())}
     }
+
+    @Test fun previewLeadsFontControlsAndSizeResetSharesDraftHistory() {
+        val saved=WorkspaceSettingsValue()
+        val history=SettingsDraftHistory(saved)
+        compose.setContent{MaterialTheme{Column(Modifier.width(240.dp).verticalScroll(rememberScrollState())){WorkspaceTerminalAppearanceSettings(history,{})}}}
+        val preview=compose.onNodeWithTag("terminal-preview")
+        val slider=compose.onNodeWithTag("font-slider")
+        compose.onAllNodesWithTag("terminal-preview").assertCountEquals(1)
+        compose.onAllNodesWithTag("font-slider").assertCountEquals(1)
+        slider.assert(hasAnyAncestor(hasTestTag("font-settings")))
+        val nodes=listOf(preview,compose.onNodeWithText("字体"),slider,
+            compose.onNodeWithText("单元格宽度"),compose.onNodeWithText("背景"))
+        val positions=nodes.map{it.fetchSemanticsNode().positionInRoot.y}
+        assertTrue("Preview, family, size, width and background must stay in order",positions.zipWithNext().all{(a,b)->a<b})
+        resetButton("font-size-row").assert(hasAnyAncestor(hasTestTag("font-size-row")))
+        resetButton("cell-width-row").assert(hasAnyAncestor(hasTestTag("cell-width-row")))
+        assertTrailingReset("font-size-row")
+        assertTrailingReset("cell-width-row")
+        val originalHeight=preview.fetchSemanticsNode().layoutInfo.height
+        slider.performScrollTo().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress){it(24f)}
+        compose.onNode(hasText("24") and hasAnyAncestor(hasTestTag("font-size-row"))).assertExists()
+        assertTrue(preview.fetchSemanticsNode().layoutInfo.height>originalHeight)
+        resetButton("font-size-row").performScrollTo().performClick()
+        compose.onNode(hasText("12") and hasAnyAncestor(hasTestTag("font-size-row"))).assertExists()
+        assertEquals(originalHeight,preview.fetchSemanticsNode().layoutInfo.height)
+        compose.runOnIdle {
+            assertEquals(12f,saved.font)
+            history.undo();assertEquals(24f,history.current.font)
+        }
+        compose.onNode(hasText("24") and hasAnyAncestor(hasTestTag("font-size-row"))).assertExists()
+        compose.runOnIdle{history.redo();assertEquals(12f,history.current.font)}
+        compose.onNode(hasText("12") and hasAnyAncestor(hasTestTag("font-size-row"))).assertExists()
+        compose.onNodeWithTag("cell-width-slider").performScrollTo()
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress){it(1.25f)}
+        compose.onNode(hasText("1.25") and hasAnyAncestor(hasTestTag("cell-width-row"))).assertExists()
+        resetButton("cell-width-row").performScrollTo().performClick()
+        compose.onNode(hasText("1.00") and hasAnyAncestor(hasTestTag("cell-width-row"))).assertExists()
+        compose.runOnIdle{history.undo();assertEquals(1.25f,history.current.cellWidth)}
+    }
+    private fun resetButton(rowTag:String)=compose.onNode(hasText("恢复默认") and hasAnyAncestor(hasTestTag(rowTag)))
+    private fun assertTrailingReset(rowTag:String) {
+        assertRightEdge(resetButton(rowTag),compose.onNodeWithTag(rowTag))
+    }
+    private fun assertRightAligned(tag:String,rowTag:String) {
+        assertRightEdge(compose.onNodeWithTag(tag),compose.onNodeWithTag(rowTag))
+    }
+    private fun assertRightEdge(action:SemanticsNodeInteraction,row:SemanticsNodeInteraction) {
+        val a=action.fetchSemanticsNode();val r=row.fetchSemanticsNode()
+        assertEquals(r.positionInRoot.x+r.layoutInfo.width,a.positionInRoot.x+a.layoutInfo.width,1f)
+        assertEquals(r.positionInRoot.y+r.layoutInfo.height/2f,a.positionInRoot.y+a.layoutInfo.height/2f,1f)
+    }
+
 }

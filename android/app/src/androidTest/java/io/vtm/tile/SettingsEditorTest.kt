@@ -160,12 +160,12 @@ class SettingsEditorTest {
         compose.onNodeWithText("跟随系统").assertIsSelected()
         compose.onNodeWithContentDescription("重做").performClick()
         compose.onNodeWithText("浅色").assertIsSelected()
-        compose.onNodeWithTag("font-slider").performTouchInput{swipe(centerLeft,centerRight,200)}
+        compose.onNodeWithTag("font-slider").performScrollTo().performTouchInput{swipe(centerLeft,centerRight,200)}
         compose.onNodeWithContentDescription("撤销").performClick()
-        compose.onNodeWithText("终端字号 · 12").assertIsDisplayed()
+        compose.onNode(hasText("12") and hasAnyAncestor(hasTestTag("font-size-row"))).assertIsDisplayed()
         compose.onNodeWithContentDescription("撤销").performClick()
         compose.onNodeWithText("跟随系统").assertIsSelected()
-        compose.onNodeWithText("深色").performClick()
+        compose.onNodeWithText("深色").performScrollTo().performClick()
         compose.onNodeWithContentDescription("重做").assertIsNotEnabled()
         compose.runOnIdle{assertEquals(initial,saved)}
     }
@@ -268,13 +268,20 @@ class SettingsEditorTest {
         compose.runOnIdle{assertEquals(initial.layout.rows.reversed(),saved.layout.rows)}
     }
     @Test fun resetRepeatRateIsDraftOnlyUntilSaved() {
-        val initial=WorkspaceSettingsValue(repeatHz=25)
+        val initial=WorkspaceSettingsValue(repeatHz=25,layout=KeyLayout(scroll=true,rows=listOf(listOf("tab","esc"))))
         var applied=initial
         var visible by mutableStateOf(true)
         compose.setContent{MaterialTheme{if(visible)WorkspaceSettings(applied,{applied=it;visible=false},{visible=false})}}
         fun reset(){
-            compose.onNode(hasText("恢复频率")).performScrollTo()
-            compose.onNodeWithText("恢复频率").performClick()
+            compose.onNode(hasText("恢复默认") and hasAnyAncestor(hasTestTag("repeat-rate-row"))).performScrollTo()
+            compose.onNodeWithText("快捷键长按").assertExists()
+            val layoutTitle=compose.onNodeWithText("快捷键布局").fetchSemanticsNode().positionInRoot.y
+            val repeatTitle=compose.onNodeWithText("快捷键长按").fetchSemanticsNode().positionInRoot.y
+            val scrollTitle=compose.onNodeWithText("每行独立横向滚动").fetchSemanticsNode().positionInRoot.y
+            val repeatPreview=compose.onNodeWithTag("repeat-preview").fetchSemanticsNode().positionInRoot.y
+            val separator=compose.onNodeWithTag("repeat-layout-divider").fetchSemanticsNode().positionInRoot.y
+            assertTrue(repeatTitle<repeatPreview && repeatPreview<separator && separator<layoutTitle && layoutTitle<scrollTitle)
+            compose.onNode(hasText("恢复默认") and hasAnyAncestor(hasTestTag("repeat-rate-row"))).performClick()
         }
         reset()
         compose.runOnIdle{assertEquals(25,applied.repeatHz)}
@@ -282,7 +289,13 @@ class SettingsEditorTest {
         compose.runOnIdle{assertEquals(initial,applied);visible=true}
         reset()
         compose.onNodeWithText("保存").performClick()
-        compose.runOnIdle{assertEquals(DEFAULT_REPEAT_HZ,applied.repeatHz)}
+        compose.runOnIdle{assertEquals(DEFAULT_REPEAT_HZ,applied.repeatHz);assertEquals(initial.layout,applied.layout)}
+        // The neighboring layout reset must leave the long-press frequency intact.
+        compose.runOnIdle{applied=initial;visible=true}
+        compose.onNode(hasText("恢复默认") and hasAnyAncestor(hasTestTag("shortcut-layout-row")))
+            .performScrollTo().performClick()
+        compose.onNodeWithText("保存").performClick()
+        compose.runOnIdle{assertEquals(KeyLayout(),applied.layout);assertEquals(25,applied.repeatHz)}
     }
     @Test fun fullRowCardRetainsUpActionAndPreviewRemainsInteractive() {
         val initial=WorkspaceSettingsValue(layout=KeyLayout(rows=listOf(listOf("esc"),listOf("ctrl","tab"))))
@@ -304,7 +317,7 @@ class SettingsEditorTest {
         compose.setContent{MaterialTheme{if(visible)WorkspaceSettings(applied,{applied=it;visible=false},{visible=false})}}
         fun edit() {
             compose.onNodeWithText("浅色").performClick()
-            compose.onNodeWithTag("font-slider").performTouchInput{click(Offset(width*.9f,height/2f))}
+            compose.onNodeWithTag("font-slider").performScrollTo().performTouchInput{click(Offset(width*.9f,height/2f))}
             compose.onNode(hasTestTag("repeat-slider")).performScrollTo()
             compose.onNodeWithTag("repeat-slider").performTouchInput{click(Offset(width*.9f,height/2f))}
         }

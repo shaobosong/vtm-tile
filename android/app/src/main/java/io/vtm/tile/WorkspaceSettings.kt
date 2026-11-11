@@ -153,9 +153,6 @@ private data class DropTarget(val row:String,val key:String?,val bounds:Rect)
                             Text("主题",style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.primary)
                             Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {listOf("system" to "跟随系统","light" to "浅色","dark" to "深色").forEach{(id,label)->FilterChip(draft.theme==id,{history.edit{it.copy(theme=id)}},label={Text(label)})}}
                             HorizontalDivider()
-                            Row(verticalAlignment=Alignment.CenterVertically){Text("终端字号 · ${draft.font.roundToInt()}",Modifier.weight(1f),style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.primary);TextButton(onClick={history.edit{it.copy(font=12f)}}){Text("恢复字号")}}
-                            SettingsDraftSlider(history,draft.font,{state,v->state.copy(font=v)},8f..24f,15,Modifier.testTag("font-slider"))
-                            HorizontalDivider()
                             WorkspaceTerminalAppearanceSettings(history,onLoading={fontLoading=it})
                             HorizontalDivider()
                             Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("终端完整平铺",style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.primary);Text("拉伸文字与单元格，使终端内容铺满显示区域",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)};Switch(draft.terminalFit,{history.edit{state->state.copy(terminalFit=it)}},modifier=Modifier.testTag("terminal-fit-switch"))}
@@ -166,12 +163,12 @@ private data class DropTarget(val row:String,val key:String?,val bounds:Rect)
                             HorizontalDivider()
                             Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("保持屏幕常亮",style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.primary);Text("仅在前台工作区已连接时生效",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)};Switch(draft.keepScreenOn,{history.edit{state->state.copy(keepScreenOn=it)}},modifier=Modifier.testTag("keep-screen-on-switch"))}
                             HorizontalDivider()
-                            Row(verticalAlignment=Alignment.CenterVertically){Text("长按重复 · 每秒 ${draft.repeatHz} 次",Modifier.weight(1f),style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.primary);TextButton(onClick={history.edit{it.copy(repeatHz=DEFAULT_REPEAT_HZ)}}){Text("恢复频率")}}
+                            SettingsSliderHeader("快捷键长按","${draft.repeatHz}次/秒",{history.edit{it.copy(repeatHz=DEFAULT_REPEAT_HZ)}},Modifier.testTag("repeat-rate-row"),titleColor=MaterialTheme.colorScheme.primary)
                             SettingsDraftSlider(history,draft.repeatHz.toFloat(),{state,v->state.copy(repeatHz=v.roundToInt())},1f..30f,28,Modifier.testTag("repeat-slider"))
                             RepeatPreview(draft.repeatHz)
-                            HorizontalDivider()
-                            Row(verticalAlignment=Alignment.CenterVertically){Text("快捷键布局",Modifier.weight(1f),style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.primary);TextButton(onClick={history.edit{it.copy(scroll=false,editor=EditableLayout(KeyLayout()))}},enabled=dragged==null){Text("恢复默认布局")}}
-                            Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("每行独立横向滚动");Text(if(draft.layout.scroll)"保留分行，滑动查看更多按键" else "固定多行，窄屏自动换行",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)};Switch(draft.layout.scroll,{history.edit{state->state.copy(scroll=it)}})}
+                            HorizontalDivider(Modifier.testTag("repeat-layout-divider"))
+                            Row(Modifier.fillMaxWidth().testTag("shortcut-layout-row"),verticalAlignment=Alignment.CenterVertically){Text("快捷键布局",Modifier.weight(1f),style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.primary);TextButton(onClick={history.edit{it.copy(scroll=false,editor=EditableLayout(KeyLayout()))}},enabled=dragged==null){Text("恢复默认")}}
+                            Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("每行独立横向滚动",style=MaterialTheme.typography.titleSmall);Text(if(draft.layout.scroll)"保留分行，滑动查看更多按键" else "固定多行，窄屏自动换行",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)};Switch(draft.layout.scroll,{history.edit{state->state.copy(scroll=it)}})}
                             Text("实时预览",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
                             Box(Modifier.clip(RoundedCornerShape(16.dp)).testTag("shortcut-preview")){ShortcutLayoutPreview(editor.export(draft.layout.scroll),draft.repeatHz,previewWidth)}
                             Text("拖动左侧 ⋮⋮ 调整按键位置，可跨行插入。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)

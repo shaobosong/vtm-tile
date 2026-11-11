@@ -49,7 +49,7 @@ class BackgroundDimPreviewTest {
             compose.runOnIdle{history.edit{it.copy(background=it.background.copy(dim=1f))}}
             assertEquals(android.graphics.Color.BLACK,pixel())
             compose.runOnIdle{history.undo();assertEquals(.4f,history.current.background.dim)}
-            compose.onNodeWithText("恢复推荐").performScrollTo().performClick()
+            compose.onNode(hasText("恢复默认") and hasAnyAncestor(hasTestTag("background-dim-row"))).performScrollTo().performClick()
             compose.runOnIdle{assertEquals(.4f,history.finish().background.dim)}
         } finally {root.deleteRecursively()}
     }
