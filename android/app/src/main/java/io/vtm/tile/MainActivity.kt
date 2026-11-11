@@ -24,7 +24,7 @@ class MainActivity:ComponentActivity() {
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
         if(android.os.Build.VERSION.SDK_INT>=33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),1)
-        WorkspaceFonts(this).prune(WorkspaceSettingsStore(this).load().fontFile)
+        WorkspaceFonts(this).prune(WorkspaceSettingsStore(this).load().fontIds)
         setContent {
             val store=remember{WorkspaceSettingsStore(this)}
             var settings by remember{mutableStateOf(store.load())}
@@ -83,7 +83,7 @@ class MainActivity:ComponentActivity() {
                         onPaste={val clip=getSystemService(android.content.ClipboardManager::class.java).primaryClip;clip?.getItemAt(0)?.coerceToText(this@MainActivity)?.let{terminal?.paste(it.toString())}},
                         onSettings={showSettings=true},onDetails={showDetails=true},onDisconnect={Workspace.disconnect(this@MainActivity)})
                 }
-                key(viewGeneration) { AndroidView(factory={TerminalView(it,Workspace.keyboardState).also {terminal=it}},update={Workspace.revision;it.setInteractionAllowed(allowInput);it.terminal.setTerminalFit(settings.terminalFit);it.terminal.setTerminalGestureDrag(settings.terminalGestureDrag);if(interactive)it.bind();it.setFontSize(settings.font,false);it.setFontFile(settings.fontFile);it.setWorkspaceBackground(settings.background);it.modifierState=modifiers},modifier=Modifier.weight(1f).fillMaxWidth().clipToBounds()) }
+                key(viewGeneration) { AndroidView(factory={TerminalView(it,Workspace.keyboardState).also {terminal=it}},update={Workspace.revision;it.setInteractionAllowed(allowInput);it.terminal.setTerminalFit(settings.terminalFit);it.terminal.setTerminalGestureDrag(settings.terminalGestureDrag);if(interactive)it.bind();it.setFontSize(settings.font,false);it.setFontFamily(settings.fontIds);it.terminal.setCellWidthScale(settings.cellWidth);it.setWorkspaceBackground(settings.background);it.modifierState=modifiers},modifier=Modifier.weight(1f).fillMaxWidth().clipToBounds()) }
                 ShortcutBar(keyLayout,modifiers,onKey={key->when(key.id){
                     "keyboard"->terminal?.toggleKeyboard()
                     "paste"->{val clip=getSystemService(android.content.ClipboardManager::class.java).primaryClip;clip?.getItemAt(0)?.coerceToText(this@MainActivity)?.let{terminal?.paste(it.toString())}}

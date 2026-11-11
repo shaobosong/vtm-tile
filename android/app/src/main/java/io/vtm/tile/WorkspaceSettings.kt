@@ -156,7 +156,7 @@ private data class DropTarget(val row:String,val key:String?,val bounds:Rect)
                             Row(verticalAlignment=Alignment.CenterVertically){Text("终端字号 · ${draft.font.roundToInt()}",Modifier.weight(1f),style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.primary);TextButton(onClick={history.edit{it.copy(font=12f)}}){Text("恢复字号")}}
                             SettingsDraftSlider(history,draft.font,{state,v->state.copy(font=v)},8f..24f,15,Modifier.testTag("font-slider"))
                             HorizontalDivider()
-                            WorkspaceFontSettings(history,onLoading={fontLoading=it})
+                            WorkspaceTerminalAppearanceSettings(history,onLoading={fontLoading=it})
                             HorizontalDivider()
                             Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("终端完整平铺",style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.primary);Text("拉伸文字与单元格，使终端内容铺满显示区域",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)};Switch(draft.terminalFit,{history.edit{state->state.copy(terminalFit=it)}},modifier=Modifier.testTag("terminal-fit-switch"))}
                             HorizontalDivider()
@@ -165,8 +165,6 @@ private data class DropTarget(val row:String,val key:String?,val bounds:Rect)
                             WorkspaceKeepAliveSettings(history)
                             HorizontalDivider()
                             Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("保持屏幕常亮",style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.primary);Text("仅在前台工作区已连接时生效",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)};Switch(draft.keepScreenOn,{history.edit{state->state.copy(keepScreenOn=it)}},modifier=Modifier.testTag("keep-screen-on-switch"))}
-                            HorizontalDivider()
-                            WorkspaceBackgroundSettings(history)
                             HorizontalDivider()
                             Row(verticalAlignment=Alignment.CenterVertically){Text("长按重复 · 每秒 ${draft.repeatHz} 次",Modifier.weight(1f),style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.primary);TextButton(onClick={history.edit{it.copy(repeatHz=DEFAULT_REPEAT_HZ)}}){Text("恢复频率")}}
                             SettingsDraftSlider(history,draft.repeatHz.toFloat(),{state,v->state.copy(repeatHz=v.roundToInt())},1f..30f,28,Modifier.testTag("repeat-slider"))

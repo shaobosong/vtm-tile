@@ -3,6 +3,10 @@ package io.vtm.tile
 import android.content.ContextWrapper
 import android.graphics.Bitmap
 import android.net.Uri
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.Modifier
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.toArgb
@@ -34,10 +38,10 @@ class BackgroundDimPreviewTest {
             val id=WorkspaceBackgroundImages(context).import(Uri.fromFile(source))
             val history=SettingsDraftHistory(WorkspaceSettingsValue(background=WorkspaceBackground("image",image=id,dim=0f)))
             compose.setContent {
-                CompositionLocalProvider(LocalContext provides context){MaterialTheme{WorkspaceBackgroundSettings(history)}}
+                CompositionLocalProvider(LocalContext provides context){MaterialTheme{Column(Modifier.verticalScroll(rememberScrollState())){WorkspaceTerminalAppearanceSettings(history,{})}}}
             }
             compose.waitUntil(5000){compose.onAllNodesWithTag("background-dim").fetchSemanticsNodes().isNotEmpty()}
-            fun pixel()=compose.onNodeWithTag("background-preview").captureToImage().toPixelMap()[4,70].toArgb()
+            fun pixel()=compose.onNodeWithTag("terminal-preview").performScrollTo().captureToImage().toPixelMap()[4,70].toArgb()
             assertEquals(android.graphics.Color.BLUE,pixel())
             compose.runOnIdle{history.edit{it.copy(background=it.background.copy(dim=.4f))}}
             val middle=pixel() and 255
@@ -45,7 +49,7 @@ class BackgroundDimPreviewTest {
             compose.runOnIdle{history.edit{it.copy(background=it.background.copy(dim=1f))}}
             assertEquals(android.graphics.Color.BLACK,pixel())
             compose.runOnIdle{history.undo();assertEquals(.4f,history.current.background.dim)}
-            compose.onNodeWithText("恢复推荐").performClick()
+            compose.onNodeWithText("恢复推荐").performScrollTo().performClick()
             compose.runOnIdle{assertEquals(.4f,history.finish().background.dim)}
         } finally {root.deleteRecursively()}
     }

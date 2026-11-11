@@ -108,7 +108,7 @@ class SettingsEditorTest {
     @Test fun horizontalPreviewSurvivesScrollingToBottomAndBack()=previewSurvivesScrolling(true)
     @Test fun swatchesAreEqualAndWheelAndBrightnessEditOneDraft() {
         val history=SettingsDraftHistory(WorkspaceSettingsValue(background=WorkspaceBackground("color",0xFF101613.toInt())))
-        compose.setContent{MaterialTheme{WorkspaceBackgroundSettings(history)}}
+        compose.setContent{MaterialTheme{WorkspaceBackgroundSettings(history,null)}}
         compose.onNodeWithTag("background-swatch-0").assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
         compose.onNodeWithTag("background-swatch-6").assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp).assertIsSelected()
         compose.onNodeWithTag("background-brightness").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress){it(.8f)}
@@ -126,7 +126,7 @@ class SettingsEditorTest {
     }
     @Test fun backgroundDraftUsesDefaultLabelAndRetainsLastValidColor() {
         val history=SettingsDraftHistory(WorkspaceSettingsValue())
-        compose.setContent{MaterialTheme{WorkspaceBackgroundSettings(history)}}
+        compose.setContent{MaterialTheme{WorkspaceBackgroundSettings(history,null)}}
         compose.onNodeWithText("默认").assertIsSelected()
         compose.onNodeWithText("纯色").performClick()
         compose.onNodeWithTag("background-color").performTextReplacement("#123456")

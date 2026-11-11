@@ -42,6 +42,13 @@ suppresses vertical flings for horizontal gestures. Cancellation, multitouch and
 focus/session changes clear the gesture state. Physical mouse wheels are unchanged.
 Lua needs no patch.
 
+`0005-font-family-spacing.patch` selects imported regular/bold/italic/bold-italic
+faces consistently for measurement and drawing, and shares configurable cell
+widths with sizing and input coordinates. Ordinary italic overhang does not
+trigger glyph shrinking. DirectVT paints cell backgrounds before glyph ink;
+complete ordinary glyphs may overhang, while incomplete and enlarged matrices
+retain fragment clipping. Font fitting still handles genuinely oversized glyphs.
+
 To change a dependency, edit a disposable exported tree, generate a unified Git
 patch against the pinned commit (including added files), and add it to `series`.
 Keep patch files in LF format. Never commit changes inside a submodule as a

@@ -1,0 +1,157 @@
+package io.vtm.tile
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.view.View
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.termux.terminal.TerminalEmulator
+import com.termux.terminal.TerminalOutput
+import com.termux.terminal.WcWidth
+import com.termux.view.TerminalRenderer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlin.math.ceil
+
+@Composable internal fun WorkspaceTerminalAppearanceSettings(history:SettingsDraftHistory,onLoading:(Boolean)->Unit) {
+    val context=LocalContext.current
+    val images=remember{WorkspaceBackgroundImages(context)}
+    val draft=history.current.value
+    // A new image starts with an empty state, so an old decode never flashes behind the text.
+    val bitmap=key(draft.background.mode,draft.background.image) {
+        val image by produceState<Bitmap?>(null) {
+            if(draft.background.mode=="image")value=withContext(Dispatchers.IO){images.load(draft.background.image)}
+        }
+        image
+    }
+    val fonts=remember{WorkspaceFonts(context)}
+    val styles=remember(draft.fontIds){fonts.styles(draft.fontIds)}
+    Column(verticalArrangement=Arrangement.spacedBy(16.dp)) {
+        WorkspaceFontSettings(history,onLoading)
+        WorkspaceBackgroundSettings(history,bitmap)
+        Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            Text("终端预览",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            WorkspaceTerminalPreview(draft,bitmap)
+            val simulated=listOf("粗体" to 1,"斜体" to 2,"粗斜体" to 3)
+                .filter{(_,i)->styles.bold[i] || styles.italic[i]}.joinToString("、"){it.first}
+            Text("支持同一家族 TTF/OTF，每文件最大 200 MiB。推荐使用等宽字体。"+
+                if(simulated.isEmpty())"" else " $simulated 使用模拟效果。",
+                style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("背景仅替换终端默认底色，程序指定的背景色仍会显示。保存后生效。",
+                style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable internal fun WorkspaceTerminalPreview(settings:WorkspaceSettingsValue,bitmap:Bitmap?) {
+    val background=settings.background.normalized()
+    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+        .background(if(background.mode=="color")Color(background.color)else Color.Black)
+        .testTag("terminal-preview").semantics{contentDescription="终端外观演示：字体、样式和背景"}) {
+        if(background.mode=="image" && bitmap!=null) {
+            Image(bitmap.asImageBitmap(),null,Modifier.matchParentSize(),contentScale=ContentScale.Crop)
+            Box(Modifier.matchParentSize().background(Color.Black.copy(alpha=background.dim)))
+        }
+        AndroidView(factory={TerminalAppearancePreview(it)},update={it.update(settings)},
+            modifier=Modifier.fillMaxWidth().padding(12.dp).wrapContentHeight())
+    }
+}
+
+internal data class TerminalPreviewLine(val text:String,val sgr:String)
+internal val terminalPreviewLines=listOf(
+    TerminalPreviewLine("VTM Workspace","1;97"),
+    TerminalPreviewLine("已连接 · Secure session","32"),
+    TerminalPreviewLine("任务完成 12/12 · 0 errors","1;3;97"),
+    TerminalPreviewLine("提示：Ctrl+C 可中断任务","3;37"),
+    TerminalPreviewLine("~/workspace $","36")
+)
+
+/** Split using terminal column widths, preserving complete Unicode code points and styles. */
+internal fun terminalPreviewRows(columns:Int):List<TerminalPreviewLine> {
+    require(columns>=2)
+    return terminalPreviewLines.flatMap { line ->
+        val rows=mutableListOf<TerminalPreviewLine>()
+        val text=StringBuilder();var width=0
+        line.text.codePoints().forEach { codePoint ->
+            val cells=WcWidth.width(codePoint).coerceAtLeast(0)
+            if(width+cells>columns && text.isNotEmpty()) {
+                rows+=line.copy(text=text.toString());text.setLength(0);width=0
+            }
+            text.appendCodePoint(codePoint);width+=cells
+        }
+        rows+=line.copy(text=text.toString());rows
+    }
+}
+
+/** Measurement and painting only: no session, network connection, or native process. */
+internal class TerminalAppearancePreview(context:Context):View(context) {
+    private val fonts=WorkspaceFonts(context)
+    private var fontIds:List<String>?=null
+    private var fontSize=0f
+    private var cellWidth=0f
+    private var renderer:TerminalRenderer?=null
+    private var emulator:TerminalEmulator?=null
+    private var measuredColumns=0
+    private var topInset=0
+    internal var contentRows=0
+        private set
+    private val output=object:TerminalOutput(){
+        override fun write(data:ByteArray,offset:Int,count:Int){}
+        override fun titleChanged(old:String?,new:String?){}
+        override fun onCopyTextToClipboard(text:String){}
+        override fun onPasteTextFromClipboard(){}
+        override fun onBell(){}
+        override fun onColorsChanged(){}
+    }
+    fun update(value:WorkspaceSettingsValue) {
+        if(fontIds==value.fontIds && fontSize==value.font && cellWidth==value.cellWidth)return
+        fontIds=value.fontIds.toList();fontSize=value.font;cellWidth=value.cellWidth
+        val styles=fonts.styles(value.fontIds)
+        val pixels=(value.font*resources.displayMetrics.density).toInt().coerceAtLeast(1)
+        val next=TerminalRenderer(pixels,styles.faces[0],value.cellWidth).apply {
+            setFontStyles(styles.faces,styles.bold,styles.italic);customBackground=true
+        }
+        renderer=next
+        val paint=Paint().apply{typeface=styles.faces[0];textSize=pixels.toFloat()}
+        topInset=next.fontLineSpacing+ceil(paint.ascent()).toInt()
+        measuredColumns=0
+        requestLayout();invalidate()
+    }
+    override fun onMeasure(widthMeasureSpec:Int,heightMeasureSpec:Int) {
+        val width=resolveSize((320*resources.displayMetrics.density).toInt(),widthMeasureSpec)
+        val current=renderer
+        if(current==null){setMeasuredDimension(width,0);return}
+        val columns=(width/current.fontWidth).toInt().coerceAtLeast(2)
+        if(columns!=measuredColumns) {
+            val rows=terminalPreviewRows(columns)
+            contentRows=rows.size
+            emulator=TerminalEmulator(output,columns,rows.size,8,16,rows.size,TermuxCallbacks()).also { e ->
+                val text="\u001b[?25l"+rows.joinToString("\r\n"){"\u001b[0;${it.sgr}m${it.text}"}+"\u001b[0m"
+                val bytes=text.toByteArray();e.append(bytes,bytes.size)
+            }
+            measuredColumns=columns
+        }
+        setMeasuredDimension(width,resolveSize(contentRows*current.fontLineSpacing+topInset,heightMeasureSpec))
+    }
+    override fun onDraw(canvas:Canvas) {
+        super.onDraw(canvas)
+        emulator?.let{renderer?.render(it,canvas,0,-1,-1,-1,-1)}
+    }
+}

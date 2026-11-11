@@ -4,3 +4,9 @@ It has 600-unit ASCII advances and 700-unit braille advances at 1000 UPM.
 All 256 braille patterns share a fixed 2x4 grid. It deliberately exercises
 font glyph fitting without depending on Android system fallback fonts.
 This asset is packaged only in the instrumentation test APK.
+
+style-{regular,bold,italic,bolditalic}.ttf are original synthetic fonts generated
+by android/tests/make-font-family-fixture.py under the repository license.
+Their italic has a distinct outline and a deliberate right overhang at the same
+600-unit advance. They test family discovery, genuine style selection and glyph
+size preservation without relying on a device's installed fonts.

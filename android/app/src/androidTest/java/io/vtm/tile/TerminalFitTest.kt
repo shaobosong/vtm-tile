@@ -85,4 +85,27 @@ class TerminalFitTest {
             assertEquals(0,view.getPointY(-3))
         }
     }
+
+    @Test fun cellWidthChangesPreserveSizingAndCoordinateAgreement() {
+        val instrumentation=InstrumentationRegistry.getInstrumentation()
+        instrumentation.runOnMainSync {
+            val view=TerminalView(instrumentation.targetContext,null)
+            view.setTextSize(24)
+            view.mEmulator=emulator("")
+            view.layout(0,0,257,139)
+            val natural=view.mRenderer.fontWidth
+            for(scale in listOf(.75f,1f,1.5f)) {
+                view.setCellWidthScale(scale)
+                assertEquals(natural*scale,view.mRenderer.fontWidth,.001f)
+                for(fit in listOf(false,true)) {
+                    view.setTerminalFit(fit)
+                    val width=if(fit)257f/8 else natural*scale
+                    for(col in 0..7) {
+                        assertEquals(col,view.getCursorX((col+.5f)*width))
+                        assertEquals(Math.round(col*width),view.getPointX(col))
+                    }
+                }
+            }
+        }
+    }
 }

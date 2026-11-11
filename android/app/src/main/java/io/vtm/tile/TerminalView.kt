@@ -21,7 +21,7 @@ class TerminalView(context:Context,val keyboardState:WorkspaceKeyboardState=Work
     private val settingsStore=WorkspaceSettingsStore(context)
     private var font=settingsStore.load().font
     private val fonts=WorkspaceFonts(context)
-    private var appliedFont:String?=null
+    private var appliedFamily:List<String>?=null
     private val keyboard=WorkspaceKeyboardController(terminal,keyboardState){beforeKeyboardBack?.invoke()==true}
     init {
         isFocusable=false
@@ -51,7 +51,7 @@ class TerminalView(context:Context,val keyboardState:WorkspaceKeyboardState=Work
         // setTextSize creates Termux's renderer with the default monospace face.
         // setTypeface requires an existing renderer and cannot be called first.
         setFontSize(font,false)
-        setFontFile(settingsStore.load().fontFile)
+        setFontFamily(settingsStore.load().fontIds)
     }
     private var directEmulator:com.termux.terminal.TerminalEmulator?=null
     private var directSize=0L
@@ -164,11 +164,13 @@ class TerminalView(context:Context,val keyboardState:WorkspaceKeyboardState=Work
         terminal.setTextSize((font*resources.displayMetrics.density).toInt().coerceAtLeast(1))
         if(persist)settingsStore.save(settingsStore.load().copy(font=font))
     }
-    fun setFontFile(id:String?) {
-        if(appliedFont==id)return
-        terminal.setTypeface(fonts.load(id)?:android.graphics.Typeface.MONOSPACE)
-        appliedFont=id
+    fun setFontFamily(ids:List<String>) {
+        if(appliedFamily==ids)return
+        val styles=fonts.styles(ids)
+        terminal.setFontStyles(styles.faces,styles.bold,styles.italic)
+        appliedFamily=ids.toList()
     }
+    fun setFontFile(id:String?) = setFontFamily(listOfNotNull(id))
     fun setWorkspaceBackground(value:WorkspaceBackground) {
         val next=value.normalized()
         imageShade.alpha=next.dim
