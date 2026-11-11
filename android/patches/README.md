@@ -35,6 +35,11 @@ visibility and floating toolbar bounds use terminal-local coordinates. The
 workspace uses these hooks without feeding DirectVT output through the ANSI parser;
 the emulator provides Java screen state for the process-free view.
 The application uses a process-free DirectVT binding and Java SSH authentication.
+`0004-horizontal-scroll.patch` adapts the supplied Termux horizontal wheel patch:
+touch scrolling locks to the dominant pixel axis for each gesture (ties choose
+vertical), reports horizontal wheel codes 66/67 using fitted cell widths, and
+suppresses vertical flings for horizontal gestures. Cancellation, multitouch and
+focus/session changes clear the gesture state. Physical mouse wheels are unchanged.
 Lua needs no patch.
 
 To change a dependency, edit a disposable exported tree, generate a unified Git
