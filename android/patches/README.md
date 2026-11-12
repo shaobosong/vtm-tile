@@ -49,6 +49,10 @@ trigger glyph shrinking. DirectVT paints cell backgrounds before glyph ink;
 complete ordinary glyphs may overhang, while incomplete and enlarged matrices
 retain fragment clipping. Font fitting still handles genuinely oversized glyphs.
 
+`0006-selection-menu.patch` removes the unused MORE menu entry and its click
+handler, and labels the selection drag action Apply. Copy, Paste and the existing
+selection drag behavior are preserved, along with upstream public interfaces.
+
 To change a dependency, edit a disposable exported tree, generate a unified Git
 patch against the pinned commit (including added files), and add it to `series`.
 Keep patch files in LF format. Never commit changes inside a submodule as a

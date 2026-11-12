@@ -1,0 +1,38 @@
+diff --git a/terminal-view/src/main/java/com/termux/view/textselection/TextSelectionCursorController.java b/terminal-view/src/main/java/com/termux/view/textselection/TextSelectionCursorController.java
+--- a/terminal-view/src/main/java/com/termux/view/textselection/TextSelectionCursorController.java
++++ b/terminal-view/src/main/java/com/termux/view/textselection/TextSelectionCursorController.java
+@@ -137,7 +137,6 @@
+                 menu.add(Menu.NONE, ACTION_COPY, Menu.NONE, R.string.copy_text).setShowAsAction(show);
+                 menu.add(Menu.NONE, ACTION_PASTE, Menu.NONE, R.string.paste_text).setEnabled(clipboard != null && clipboard.hasPrimaryClip()).setShowAsAction(show);
+                 menu.add(Menu.NONE, ACTION_SEND, Menu.NONE, R.string.send_selection).setEnabled(canSendAsDrag()).setShowAsAction(show);
+-                menu.add(Menu.NONE, ACTION_MORE, Menu.NONE, R.string.text_selection_more);
+                 return true;
+             }
+ 
+@@ -168,16 +167,6 @@
+                         terminalView.stopTextSelectionMode();
+                         terminalView.pasteFromClipboard();
+                         break;
+-                    case ACTION_MORE:
+-                        // We first store the selected text in case TerminalViewClient needs the
+-                        // selected text before MORE button was pressed since we are going to
+-                        // stop selection mode
+-                        mStoredSelectedText = getSelectedText();
+-                        // The text selection needs to be stopped before showing context menu,
+-                        // otherwise handles will show above popup
+-                        terminalView.stopTextSelectionMode();
+-                        terminalView.showContextMenu();
+-                        break;
+                 }
+ 
+                 return true;
+diff --git a/terminal-view/src/main/res/values/strings.xml b/terminal-view/src/main/res/values/strings.xml
+--- a/terminal-view/src/main/res/values/strings.xml
++++ b/terminal-view/src/main/res/values/strings.xml
+@@ -2,5 +2,5 @@
+   <string name="paste_text">Paste</string>
+   <string name="copy_text">Copy</string>
+   <string name="text_selection_more">More…</string>
+-  <string name="send_selection">Send</string>
++  <string name="send_selection">Apply</string>
+ </resources>

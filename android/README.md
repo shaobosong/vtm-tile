@@ -152,9 +152,9 @@ Release 执行应用及 terminal-emulator 的 JVM 测试、release lint、签名
 
 内置字形数据移植自 Windows Terminal cbc857bdf7749981890c5b561ee44ea31948bfb1 的 BuiltinGlyphs.cpp，使用 MIT 许可；来源、版权与许可随 APK 的 assets/licenses 一并提供。实现统一在 BuiltinGlyphData / BuiltinGlyphRenderer 中，原框线专用实现已移除。设备渲染测试可在应用缓存目录生成 builtin-glyph-atlas.png 字形图谱。
 
-长按选区浮动菜单新增“发送”（Send）：把选区起点按下、按住移动到终点及终点释放发送给 VTM，成功后收起本地选区。包含终端历史、端点重合、坐标失效或终端不支持拖动报告时置灰，不发送文字或改变剪贴板。
+长按选区浮动菜单提供复制、粘贴和“应用”（Apply），已移除未接入功能的 MORE 入口。“应用”把选区起点按下、按住移动到终点及终点释放发送给 VTM，成功后收起本地选区。包含终端历史、端点重合、坐标失效或终端不支持拖动报告时置灰，不发送文字或改变剪贴板。
 
-“长按与连击拖动”设置默认关闭。开启并保存后，长按或第二次及后续连击按住可直接拖动 VTM；普通单指滑动仍滚屏，双指仍缩放。关闭时恢复长按选区及菜单发送。多指介入、失焦、取消及切换会话时释放左键；未启用拖动报告时保持原有 Termux 手势。
+“长按与连击拖动”设置默认关闭。开启并保存后，长按或第二次及后续连击按住可直接拖动 VTM；普通单指滑动仍滚屏，双指仍缩放。关闭时恢复长按选区及菜单“应用”。多指介入、失焦、取消及切换会话时释放左键；未启用拖动报告时保持原有 Termux 手势。
 
 构建前运行 `git submodule update --init external/android/termux external/android/lua`。第三方源码和补丁管理见 [依赖说明](patches/README.md)。
 
