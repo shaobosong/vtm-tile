@@ -31,8 +31,9 @@ internal class SshConnection(
     private val authenticate: (AuthenticationRequest) -> List<String>?,
     private val trust: (HostKeyInfo) -> Boolean,
     private val opened: (java.io.InputStream, java.io.OutputStream) -> Unit,
-    private val finished: (String) -> Unit,
-    private val stage: (ConnectionStage) -> Unit = {}
+    private val finished: (SshEnd) -> Unit,
+    private val stage: (ConnectionStage) -> Unit = {},
+    private val aliveIntervalMs: Int = 15000
 ) : Closeable {
     @Volatile private var cancelled = false
     @Volatile private var session: Session? = null
@@ -40,6 +41,10 @@ internal class SshConnection(
     @Volatile private var prompt: AuthenticationRequest? = null
     private var worker: Thread? = null
     @Volatile private var socket: Socket? = null
+    private val events = SshEvents()
+    @Volatile private var currentStage = ConnectionStage.CONNECTING
+    private fun advance(value: ConnectionStage) { currentStage = value; events.add("stage=$value"); stage(value) }
+    fun markActive() { if (currentStage != ConnectionStage.ACTIVE) advance(ConnectionStage.ACTIVE) }
 
     private fun ask(title: String, message: String, fields: List<String>, echo: List<Boolean>): List<String>? {
         val request = AuthenticationRequest(title, message, fields, echo)
@@ -50,16 +55,31 @@ internal class SshConnection(
     fun start() {
         check(worker == null)
         worker = Thread({
+            val started = System.nanoTime()
             var identities: JSch? = null
             var password: String? = null
             var passphrase: String? = null
             var reason = "SSH 连接已结束"
+            var kind = SshEndKind.FAILURE
             val diagnostics = StringBuilder()
             var stderr: Thread? = null
             try {
                 check(!cancelled)
                 check(home.isDirectory || home.mkdirs())
                 val client = SshCrypto.newClient()
+                // Only retain fixed event labels. Library messages can contain server-controlled text.
+                client.setInstanceLogger(object : Logger {
+                    override fun isEnabled(level: Int) = true
+                    override fun log(level: Int, message: String) {
+                        val event = when {
+                            message.startsWith("Caught an exception, leaving main loop") -> "SSH reader exception"
+                            message.startsWith("Disconnecting from ") -> "SSH disconnect"
+                            message.startsWith("SSH_MSG_NEWKEYS received") -> "SSH new keys received"
+                            else -> null
+                        }
+                        if (event != null) events.add(event)
+                    }
+                })
                 identities = client
                 client.setHostKeyRepository(SshKnownHosts(
                     File(home, "known_hosts"), profile.host, profile.port
@@ -73,7 +93,7 @@ internal class SshConnection(
                         socket = created
                         if (cancelled) { created.close(); error("连接已取消") }
                         created.connect(java.net.InetSocketAddress(host, port), 20000)
-                        stage(ConnectionStage.AUTHENTICATION)
+                        advance(ConnectionStage.AUTHENTICATION)
                         if (cancelled) { created.close(); error("连接已取消") }
                         return created
                     }
@@ -82,7 +102,7 @@ internal class SshConnection(
                 })
                 connection.setConfig("StrictHostKeyChecking", "yes")
                 connection.setConfig("PreferredAuthentications", if (profile.keyAuth) "publickey,keyboard-interactive,password" else "password,keyboard-interactive")
-                connection.setServerAliveInterval(15000)
+                connection.setServerAliveInterval(aliveIntervalMs)
                 connection.setServerAliveCountMax(3)
                 connection.userInfo = object : UserInfo, UIKeyboardInteractive {
                     override fun getPassword() = password
@@ -105,9 +125,11 @@ internal class SshConnection(
                 connection.connect(20000)
                 password = null
                 passphrase = null
-                connection.timeout = 0
+                // JSch sends keepalives on socket read timeout; zero disables that mechanism.
+                connection.setServerAliveInterval(aliveIntervalMs)
+                events.add("readTimeoutMs=${connection.timeout}, aliveIntervalMs=${connection.serverAliveInterval}, aliveCountMax=${connection.serverAliveCountMax}")
                 check(!cancelled)
-                stage(ConnectionStage.OPENING)
+                advance(ConnectionStage.OPENING)
                 val command = connection.openChannel("exec") as ChannelExec
                 channel = command
                 command.setPty(false)
@@ -134,21 +156,28 @@ internal class SshConnection(
                 status("等待 DirectVT 工作区")
                 opened(input, output)
                 while (!cancelled && connection.isConnected && !command.isClosed) Thread.sleep(50)
-                reason = "远端命令已退出（${command.exitStatus}）"
+                kind = if (command.exitStatus >= 0) SshEndKind.REMOTE_EXIT else SshEndKind.TRANSPORT
+                reason = if (kind == SshEndKind.REMOTE_EXIT) "远端命令已退出（${command.exitStatus}）" else "SSH 传输或通道已结束（未收到远端退出状态）"
                 stderr.join(1000)
-                synchronized(diagnostics) { if (diagnostics.isNotBlank()) reason += "\n${diagnostics.toString().trim()}" }
             } catch (error: Exception) {
                 reason = "SSH：${error.message ?: error.javaClass.simpleName}"
+                events.add("exception=${error.javaClass.simpleName}")
             } finally {
+                if (cancelled) { kind = SshEndKind.CANCELLED; reason = "SSH 连接已关闭" }
+                val state = "end=$kind, stage=$currentStage, durationMs=${(System.nanoTime()-started)/1_000_000}, sessionConnected=${session?.isConnected}, channelClosed=${channel?.isClosed}, exitStatus=${channel?.exitStatus}"
                 password = null
                 passphrase = null
                 prompt?.answer(null)
-                runCatching { channel?.disconnect() }
-                runCatching { session?.disconnect() }
-                runCatching { socket?.close() }
-                runCatching { identities?.removeAllIdentity() }
+                fun cleanup(label: String, action: () -> Unit) {
+                    runCatching(action).onFailure { events.add("cleanup=$label: ${it.javaClass.simpleName}") }
+                }
+                cleanup("channel") { channel?.disconnect() }
+                cleanup("session") { session?.disconnect() }
+                cleanup("socket") { socket?.close() }
+                cleanup("identity") { identities?.removeAllIdentity() }
                 runCatching { stderr?.join(1000) }
-                finished(reason)
+                val remote = synchronized(diagnostics) { diagnostics.toString().trim() }
+                finished(SshEnd(kind, reason, listOf(state, events.toString(), remote.takeIf { it.isNotBlank() }?.let { "stderr:\n$it" }).filterNotNull().joinToString("\n")))
             }
         }, "ssh-connection").apply { isDaemon = true; start() }
     }

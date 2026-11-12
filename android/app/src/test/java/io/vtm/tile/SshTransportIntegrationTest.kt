@@ -80,7 +80,7 @@ class SshTransportIntegrationTest {
                     assertArrayEquals(payload, bytes)
                 } catch (error: Throwable) { failure.set(error) }
             },
-            finished = { result.set(it); complete.countDown() }
+            finished = { result.set(it.describe()); complete.countDown() }
         )
         try {
             connection.start()

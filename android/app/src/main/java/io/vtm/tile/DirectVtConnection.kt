@@ -53,6 +53,7 @@ internal class DirectVtConnection(private val changed:()->Unit,private val faile
                 }
                 flush()
             }
+            if(!closed)main.post{if(!closed)failed("DirectVT 数据流已结束（EOF）")}
         } catch(e:Exception){if(!closed)main.post{if(!closed)failed("DirectVT：${e.message}")}}
     },"vtm-directvt-reader").apply{isDaemon=true;start()} }
     private val pendingFrame=java.util.concurrent.atomic.AtomicReference<DirectVtScreen?>()

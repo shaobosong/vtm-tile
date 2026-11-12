@@ -99,6 +99,7 @@ class ConnectionService:Service() {
             val directConnection = DirectVtConnection(
                 changed = {
                     if (current()) {
+                        ssh?.markActive()
                         Workspace.status = "DirectVT 工作区"
                         Workspace.stage = ConnectionStage.ACTIVE
                         Workspace.connected = true
@@ -127,7 +128,7 @@ class ConnectionService:Service() {
                     try { request.await() } finally { main.post { if (Workspace.hostKeyRequest === request) Workspace.hostKeyRequest = null } }
                 },
                 opened = { input, output -> directConnection.start(input, output) },
-                finished = { reason -> main.post { complete(failureReason ?: reason) } }
+                finished = { result -> main.post { complete(result.describe(failureReason)) } }
             ).also { it.start() }
             syncKeepAlive()
         } catch (error: Exception) {
@@ -139,18 +140,18 @@ class ConnectionService:Service() {
         intentional = true
         clearPrompts()
         Workspace.busy = true
-        direct?.close()
         ssh?.close()
+        direct?.close()
         if (ssh == null) complete("已断开连接")
     }
 
     fun fail(reason: String) {
         if (!current()) return
-        failureReason = reason
+        if (failureReason == null) failureReason = reason
         Workspace.status = reason
         clearPrompts()
-        direct?.close()
         ssh?.close()
+        direct?.close()
         if (ssh == null) complete(reason)
     }
 
@@ -173,11 +174,12 @@ class ConnectionService:Service() {
 
     override fun onDestroy() {
         destroyed = true
+        if (!intentional && failureReason == null) failureReason = "连接服务已停止"
         settings.preferences.unregisterOnSharedPreferenceChangeListener(settingsListener)
         clearPrompts()
         keepAlive.close()
-        direct?.close()
         ssh?.close()
+        direct?.close()
         if (Workspace.owner === this && !intentional && current()) {
             Workspace.attempt = Workspace.attempt.finish(generation, "连接服务已停止")
         }
