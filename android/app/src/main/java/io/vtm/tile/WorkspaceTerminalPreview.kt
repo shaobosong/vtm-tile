@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Typeface
 import android.view.View
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -109,7 +110,13 @@ internal class TerminalAppearancePreview(context:Context):View(context) {
     private var renderer:TerminalRenderer?=null
     private var emulator:TerminalEmulator?=null
     private var measuredColumns=0
-    private var topInset=0
+    // Keep the frame independent of the draft typography and wrapped content.
+    private val previewHeight:Int by lazy {
+        val pixels=(12f*resources.displayMetrics.density).toInt().coerceAtLeast(1)
+        val baseline=TerminalRenderer(pixels,Typeface.MONOSPACE,1f)
+        val paint=Paint().apply{typeface=Typeface.MONOSPACE;textSize=pixels.toFloat()}
+        terminalPreviewLines.size*baseline.fontLineSpacing+baseline.fontLineSpacing+ceil(paint.ascent()).toInt()
+    }
     internal var contentRows=0
         private set
     private val output=object:TerminalOutput(){
@@ -129,15 +136,13 @@ internal class TerminalAppearancePreview(context:Context):View(context) {
             setFontStyles(styles.faces,styles.bold,styles.italic);customBackground=true
         }
         renderer=next
-        val paint=Paint().apply{typeface=styles.faces[0];textSize=pixels.toFloat()}
-        topInset=next.fontLineSpacing+ceil(paint.ascent()).toInt()
         measuredColumns=0
         requestLayout();invalidate()
     }
     override fun onMeasure(widthMeasureSpec:Int,heightMeasureSpec:Int) {
         val width=resolveSize((320*resources.displayMetrics.density).toInt(),widthMeasureSpec)
         val current=renderer
-        if(current==null){setMeasuredDimension(width,0);return}
+        if(current==null){setMeasuredDimension(width,resolveSize(previewHeight,heightMeasureSpec));return}
         val columns=(width/current.fontWidth).toInt().coerceAtLeast(2)
         if(columns!=measuredColumns) {
             val rows=terminalPreviewRows(columns)
@@ -148,10 +153,14 @@ internal class TerminalAppearancePreview(context:Context):View(context) {
             }
             measuredColumns=columns
         }
-        setMeasuredDimension(width,resolveSize(contentRows*current.fontLineSpacing+topInset,heightMeasureSpec))
+        setMeasuredDimension(width,resolveSize(previewHeight,heightMeasureSpec))
     }
     override fun onDraw(canvas:Canvas) {
         super.onDraw(canvas)
-        emulator?.let{renderer?.render(it,canvas,0,-1,-1,-1,-1)}
+        val saved=canvas.save()
+        try {
+            canvas.clipRect(0,0,width,height)
+            emulator?.let{renderer?.render(it,canvas,0,-1,-1,-1,-1)}
+        } finally {canvas.restoreToCount(saved)}
     }
 }
