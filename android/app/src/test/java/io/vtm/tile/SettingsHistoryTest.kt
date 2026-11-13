@@ -7,6 +7,20 @@ import kotlinx.coroutines.test.*
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SettingsHistoryTest {
+    @Test fun inputModeIsAnUndoableDraftAndUnknownStoredValuesRemainDirect() {
+        val saved=WorkspaceSettingsValue(terminalGestureDrag=true)
+        val h=SettingsDraftHistory(saved)
+        assertEquals(TerminalInputMode.DIRECT,saved.terminalInputMode)
+        h.edit{it.copy(terminalInputMode=TerminalInputMode.TRACKPAD)}
+        assertEquals(TerminalInputMode.TRACKPAD,h.current.value.terminalInputMode)
+        h.undo();assertEquals(TerminalInputMode.DIRECT,h.current.terminalInputMode)
+        h.redo();assertEquals(TerminalInputMode.TRACKPAD,h.finish().terminalInputMode)
+        assertTrue(h.finish().terminalGestureDrag)
+        assertEquals(TerminalInputMode.DIRECT,SettingsDraftHistory(saved).finish().terminalInputMode)
+        assertEquals(TerminalInputMode.DIRECT,TerminalInputMode.decode("future"))
+        assertEquals(TerminalInputMode.DIRECT,TerminalInputMode.decode(null))
+        for(mode in TerminalInputMode.entries)assertEquals(mode,TerminalInputMode.decode(mode.storedValue))
+    }
     @Test fun screenAwakeIsAnUndoableDraftUntilSaved() {
         val saved=WorkspaceSettingsValue();val history=SettingsDraftHistory(saved)
         assertFalse(saved.keepScreenOn)

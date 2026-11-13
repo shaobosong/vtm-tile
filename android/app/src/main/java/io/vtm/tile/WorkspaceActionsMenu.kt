@@ -11,7 +11,7 @@ import androidx.compose.ui.unit.sp
 /** Fixed workspace actions, independent of the user's editable shortcut layout. */
 @Composable internal fun WorkspaceActionsMenu(
     enabled:Boolean=true,onToggleKeyboard:()->Unit,onPaste:()->Unit,onSettings:()->Unit,
-    onDetails:()->Unit,onDisconnect:()->Unit
+    onDetails:()->Unit,onDisconnect:()->Unit,trackpadEnabled:Boolean=false,onToggleTrackpad:()->Unit={}
 ) {
     var expanded by remember {mutableStateOf(false)}
     Box {
@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.sp
         }
         DropdownMenu(expanded && enabled,{expanded=false}) {
             DropdownMenuItem({Text("切换键盘")},{expanded=false;onToggleKeyboard()})
+            DropdownMenuItem({Text(if(trackpadEnabled)"切换为直接触控" else "切换为触摸板")},{expanded=false;onToggleTrackpad()})
             DropdownMenuItem({Text("粘贴")},{expanded=false;onPaste()})
             DropdownMenuItem({Text("设置")},{expanded=false;onSettings()})
             DropdownMenuItem({Text("连接详情")},{expanded=false;onDetails()})

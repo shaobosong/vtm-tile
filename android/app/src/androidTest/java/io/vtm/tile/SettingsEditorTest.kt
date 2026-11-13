@@ -13,6 +13,24 @@ import org.junit.Test
 /** Draft editing and touch tests only. No terminal session or native process is created. */
 class SettingsEditorTest {
     @get:Rule val compose=createComposeRule()
+    @Test fun trackpadModeIsAnUndoableDraftAndDisablesOnlyDirectTouchDrag() {
+        var saved=WorkspaceSettingsValue(terminalGestureDrag=true)
+        var open by mutableStateOf(true)
+        compose.setContent{MaterialTheme{if(open)WorkspaceSettings(saved,{saved=it},{open=false})}}
+        compose.onNodeWithTag("input-mode-trackpad").performScrollTo().performClick().assertIsSelected()
+        compose.onNodeWithTag("terminal-gesture-drag-switch").assertDoesNotExist()
+        compose.runOnIdle{assertEquals(TerminalInputMode.DIRECT,saved.terminalInputMode)}
+        compose.onNodeWithContentDescription("撤销").performClick()
+        compose.onNodeWithTag("input-mode-direct").performScrollTo().assertIsSelected()
+        compose.onNodeWithTag("terminal-gesture-drag-switch").assertIsEnabled().assertIsOn()
+        compose.onNodeWithContentDescription("重做").performClick()
+        compose.onNodeWithText("取消").performClick()
+        compose.runOnIdle{assertEquals(TerminalInputMode.DIRECT,saved.terminalInputMode);open=true}
+        compose.onNodeWithTag("input-mode-trackpad").performScrollTo().performClick()
+        compose.onNodeWithText("保存").performClick()
+        compose.runOnIdle{assertEquals(TerminalInputMode.TRACKPAD,saved.terminalInputMode);assertTrue(saved.terminalGestureDrag);open=true}
+        compose.onNodeWithTag("input-mode-trackpad").performScrollTo().assertIsSelected()
+    }
     @Test fun screenAwakeIsSavedOnlyWhenSettingsAreCommitted() {
         var saved=WorkspaceSettingsValue()
         var open by mutableStateOf(true)

@@ -26,7 +26,7 @@ class ShortcutUiTest {
     @Test fun actionGlyphsHaveConsistentGeometryAndInkAcrossPresentations() {
         compose.setContent {MaterialTheme(colorScheme=workspaceColors(false)) {Surface {
             Column {
-                for(id in listOf("keyboard","paste","disconnect")) {
+                for(id in listOf("keyboard","paste","disconnect","trackpad")) {
                     val key=ShortcutKeys.byId.getValue(id)
                     Row {
                         ShortcutButton(key,Modifier.width(40.dp),click={})
@@ -36,7 +36,7 @@ class ShortcutUiTest {
                 }
             }
         }}}
-        for(id in listOf("keyboard","paste","disconnect")) {
+        for(id in listOf("keyboard","paste","disconnect","trackpad")) {
             val nodes=compose.onAllNodesWithTag("shortcut-content-$id",useUnmergedTree=true)
             nodes.assertCountEquals(3)
             val base=nodes[0].captureToImage().toPixelMap()

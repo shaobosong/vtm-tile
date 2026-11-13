@@ -23,6 +23,8 @@ class TerminalView(context:Context,val keyboardState:WorkspaceKeyboardState=Work
     private val fonts=WorkspaceFonts(context)
     private var appliedFamily:List<String>?=null
     private val keyboard=WorkspaceKeyboardController(terminal,keyboardState){beforeKeyboardBack?.invoke()==true}
+    private val trackpad=TrackpadController(terminal,{invalidate()},{setFontSize(font*it)})
+    fun setInputMode(mode:TerminalInputMode,fit:Boolean,settings:TrackpadSettings=TrackpadSettings()) { trackpad.configure(mode,fit,settings) }
     init {
         isFocusable=false
         isFocusableInTouchMode=false
@@ -139,6 +141,7 @@ class TerminalView(context:Context,val keyboardState:WorkspaceKeyboardState=Work
             override fun resize(columns:Int,rows:Int){if(!inputEnabled)return;val value=(columns.toLong() shl 32) or rows.toLong();if(value!=directSize){directSize=value;Workspace.direct?.resize(columns,rows)}}
         }
         terminal.attachDirectScreen(emulator, terminal.directInput)
+        trackpad.updateGeometry()
     }
     fun bind() {
         if(!interactionAllowed)return
@@ -147,6 +150,7 @@ class TerminalView(context:Context,val keyboardState:WorkspaceKeyboardState=Work
             showDirect(screen)
             terminal.onScreenUpdated()
         } else {
+            trackpad.cancel()
             terminal.cancelGestureDrag()
             terminal.stopTextSelectionMode(true)
             terminal.directInput = null
@@ -162,6 +166,7 @@ class TerminalView(context:Context,val keyboardState:WorkspaceKeyboardState=Work
         if(next==font && terminal.mRenderer!=null)return
         font=next
         terminal.setTextSize((font*resources.displayMetrics.density).toInt().coerceAtLeast(1))
+        trackpad.updateGeometry()
         if(persist)settingsStore.save(settingsStore.load().copy(font=font))
     }
     fun setFontFamily(ids:List<String>) {
@@ -198,6 +203,7 @@ class TerminalView(context:Context,val keyboardState:WorkspaceKeyboardState=Work
     fun setInteractionAllowed(allowed:Boolean) {
         if(interactionAllowed==allowed)return
         if(!allowed){
+            trackpad.cancel()
             terminal.cancelGestureDrag()
             terminal.stopTextSelectionMode(true)
             directAccent=0;directPressedText.clear();modifierState?.clear()
@@ -205,8 +211,32 @@ class TerminalView(context:Context,val keyboardState:WorkspaceKeyboardState=Work
         }
         interactionAllowed=allowed
     }
-    override fun dispatchTouchEvent(event:android.view.MotionEvent):Boolean = if(!interactionAllowed)true else super.dispatchTouchEvent(event)
-    override fun dispatchGenericMotionEvent(event:android.view.MotionEvent):Boolean = if(!interactionAllowed)true else super.dispatchGenericMotionEvent(event)
+    override fun dispatchTouchEvent(event:android.view.MotionEvent):Boolean {
+        if(!interactionAllowed)return true
+        if(inputEnabled && trackpad.touch(event))return true
+        return super.dispatchTouchEvent(event)
+    }
+    override fun dispatchGenericMotionEvent(event:android.view.MotionEvent):Boolean {
+        if(!interactionAllowed)return true
+        if(event.isFromSource(android.view.InputDevice.SOURCE_MOUSE))trackpad.physicalMouse()
+        return super.dispatchGenericMotionEvent(event)
+    }
+    override fun dispatchDraw(canvas:android.graphics.Canvas) {
+        super.dispatchDraw(canvas)
+        if(interactionAllowed)trackpad.draw(canvas)
+    }
+    override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int) {
+        super.onSizeChanged(w,h,oldw,oldh)
+        trackpad.cancel()
+    }
+    override fun onLayout(changed:Boolean,left:Int,top:Int,right:Int,bottom:Int) {
+        super.onLayout(changed,left,top,right,bottom)
+        trackpad.updateGeometry()
+    }
+    override fun onWindowVisibilityChanged(visibility:Int) {
+        super.onWindowVisibilityChanged(visibility)
+        if(visibility!=VISIBLE)trackpad.cancel()
+    }
     override fun dispatchKeyEvent(event:KeyEvent):Boolean = if(!interactionAllowed)true else super.dispatchKeyEvent(event)
     private val inputEnabled get() = interactionAllowed && Workspace.direct?.screen != null && Workspace.attempt.phase == ConnectionPhase.RUNNING
     fun paste(text: String) { if (inputEnabled) Workspace.direct?.paste(text) }
@@ -227,6 +257,7 @@ class TerminalView(context:Context,val keyboardState:WorkspaceKeyboardState=Work
     fun toggleKeyboard(){if(inputEnabled)keyboardState.toggle()}
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        trackpad.attach()
         setWorkspaceBackground(settingsStore.load().background)
         keyboard.attach()
     }
@@ -234,9 +265,10 @@ class TerminalView(context:Context,val keyboardState:WorkspaceKeyboardState=Work
         super.onWindowFocusChanged(hasWindowFocus)
         keyboard.focusChanged(hasWindowFocus)
         if(inputEnabled)Workspace.direct?.focus(hasWindowFocus)
-        if(!hasWindowFocus){directAccent=0;directPressedText.clear()}
+        if(!hasWindowFocus){trackpad.cancel();directAccent=0;directPressedText.clear()}
     }
     override fun onDetachedFromWindow() {
+        trackpad.dispose()
         backgroundJob?.cancel()
         imageShade.visibility=GONE
         appliedBackground=null

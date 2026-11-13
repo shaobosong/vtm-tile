@@ -8,14 +8,14 @@ class ShortcutCatalogTest {
         val expected=listOf("Esc")+(1..12).map{"F$it"}+
             "`~!@#\$%^&*()-_=+".map{it.toString()}+listOf("⌫","Tab")+
             "[]{}\\|;:'\"".map{it.toString()}+listOf("Enter","Shift")+
-            ",.<>/?".map{it.toString()}+listOf("Ctrl","Alt","␠","Home","PgUp","⌦","End","PgDn","↑","←","↓","→","断开","粘贴","键盘")
-        assertEquals(64,ShortcutKeys.all.size)
+            ",.<>/?".map{it.toString()}+listOf("Ctrl","Alt","␠","Home","PgUp","⌦","End","PgDn","↑","←","↓","→","断开","粘贴","触摸板","键盘")
+        assertEquals(65,ShortcutKeys.all.size)
         assertEquals(expected,ShortcutKeys.all.map{it.label})
         for(pair in listOf("()","[]","{}","<>")) {
             val first=ShortcutKeys.all.indexOfFirst{it.text==pair[0].toString()}
             assertEquals(pair[1].toString(),ShortcutKeys.all[first+1].text)
         }
-        assertEquals(listOf("disconnect","paste","keyboard"),ShortcutKeys.all.takeLast(3).map{it.id})
+        assertEquals(listOf("disconnect","paste","trackpad","keyboard"),ShortcutKeys.all.takeLast(4).map{it.id})
     }
     @Test fun everyAsciiPunctuationCharacterHasOneTextKeyAndSpaceIsUnambiguous() {
         val expected=(33..126).map{it.toChar()}.filter{!it.isLetterOrDigit()}.toSet()
@@ -28,6 +28,12 @@ class ShortcutCatalogTest {
         assertEquals(ShortcutKeys.all.size,ShortcutKeys.all.map{it.id}.toSet().size)
     }
     @Test fun existingIdsAndLayoutsRemainCompatible() {
+        val trackpad=ShortcutKeys.byId.getValue("trackpad")
+        assertFalse(trackpad.repeats());assertFalse(trackpad.isTextInput)
+        assertEquals("切换触摸板模式",trackpad.accessibleLabel)
+        val customized=KeyLayout(rows=listOf(listOf("trackpad","keyboard")))
+        assertEquals(customized,KeyLayout.decode(customized.encode()))
+        assertFalse(KeyLayout.defaultRows.flatten().contains("trackpad"))
         for((id,text) in listOf("slash" to "/","minus" to "-","pipe" to "|"))assertEquals(text,ShortcutKeys.byId.getValue(id).text)
         val layout=KeyLayout(rows=listOf(listOf("keyboard","paste","disconnect","slash","minus","pipe")))
         assertEquals(layout,KeyLayout.decode(layout.encode()))

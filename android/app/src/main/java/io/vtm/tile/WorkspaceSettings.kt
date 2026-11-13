@@ -52,6 +52,7 @@ private data class DropTarget(val row:String,val key:String?,val bounds:Rect)
     val draft=history.current.value
     val editor=history.current.editor
     var fontLoading by remember{mutableStateOf(false)}
+    var cursorLoading by remember{mutableStateOf(false)}
     var picker by remember{mutableStateOf<Picker?>(null)}
     var dragToken by remember{mutableStateOf<Long?>(null)}
     var dragged by remember{mutableStateOf<SettingsDrag?>(null)}
@@ -157,7 +158,19 @@ private data class DropTarget(val row:String,val key:String?,val bounds:Rect)
                             HorizontalDivider()
                             Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("终端完整平铺",style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.primary);Text("拉伸文字与单元格，使终端内容铺满显示区域",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)};Switch(draft.terminalFit,{history.edit{state->state.copy(terminalFit=it)}},modifier=Modifier.testTag("terminal-fit-switch"))}
                             HorizontalDivider()
-                            Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("长按与连击拖动",style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.primary);Text("开启后直接拖动 vtm；关闭时长按选区，可在菜单中发送。普通滑动仍滚屏",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)};Switch(draft.terminalGestureDrag,{history.edit{state->state.copy(terminalGestureDrag=it)}},modifier=Modifier.testTag("terminal-gesture-drag-switch"))}
+                            Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                                Text("终端操作模式",style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.primary)
+                                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                                    TerminalInputMode.entries.forEach { mode ->
+                                        FilterChip(draft.terminalInputMode==mode,{history.edit{it.copy(terminalInputMode=mode)}},label={Text(mode.label)},modifier=Modifier.testTag("input-mode-${mode.storedValue}"))
+                                    }
+                                }
+                                Text(if(draft.terminalInputMode==TerminalInputMode.TRACKPAD)"单指移动鼠标，轻点左键，长按或双击按住拖动；双指轻点右键、滑动滚屏、捏合调整字号" else "轻点操作终端，单指滑动滚屏，双指捏合调整字号",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            WorkspaceTrackpadSettings(history,onLoading={cursorLoading=it})
+                            if(draft.terminalInputMode==TerminalInputMode.DIRECT) {
+                                Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("长按与连击拖动",style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.primary);Text("开启后直接拖动 vtm；关闭时长按选区，可在菜单中发送。普通滑动仍滚屏",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)};Switch(draft.terminalGestureDrag,{history.edit{state->state.copy(terminalGestureDrag=it)}},modifier=Modifier.testTag("terminal-gesture-drag-switch"))}
+                            }
                             HorizontalDivider()
                             WorkspaceKeepAliveSettings(history)
                             HorizontalDivider()
@@ -170,7 +183,7 @@ private data class DropTarget(val row:String,val key:String?,val bounds:Rect)
                             Row(Modifier.fillMaxWidth().testTag("shortcut-layout-row"),verticalAlignment=Alignment.CenterVertically){Text("快捷键布局",Modifier.weight(1f),style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.primary);TextButton(onClick={history.edit{it.copy(scroll=false,editor=EditableLayout(KeyLayout()))}},enabled=dragged==null){Text("恢复默认")}}
                             Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("每行独立横向滚动",style=MaterialTheme.typography.titleSmall);Text(if(draft.layout.scroll)"保留分行，滑动查看更多按键" else "固定多行，窄屏自动换行",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)};Switch(draft.layout.scroll,{history.edit{state->state.copy(scroll=it)}})}
                             Text("实时预览",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                            Box(Modifier.clip(RoundedCornerShape(16.dp)).testTag("shortcut-preview")){ShortcutLayoutPreview(editor.export(draft.layout.scroll),draft.repeatHz,previewWidth)}
+                            Box(Modifier.clip(RoundedCornerShape(16.dp)).testTag("shortcut-preview")){ShortcutLayoutPreview(editor.export(draft.layout.scroll),draft.repeatHz,previewWidth,trackpadEnabled=draft.terminalInputMode==TerminalInputMode.TRACKPAD)}
                             Text("拖动左侧 ⋮⋮ 调整按键位置，可跨行插入。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     editor.rows.forEachIndexed {r,row->key(row.id) {
@@ -269,7 +282,7 @@ private data class DropTarget(val row:String,val key:String?,val bounds:Rect)
                 }
                 HorizontalDivider()
                 Row(Modifier.fillMaxWidth().padding(16.dp),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-                    Button(enabled=!fontLoading,onClick={onSave(history.finish().let{it.copy(layout=it.layout.normalized())});onDismiss()},modifier=Modifier.weight(2f).heightIn(min=48.dp)){Text("保存")}
+                    Button(enabled=!fontLoading && !cursorLoading,onClick={onSave(history.finish().let{it.copy(layout=it.layout.normalized())});onDismiss()},modifier=Modifier.weight(2f).heightIn(min=48.dp)){Text("保存")}
                     OutlinedButton(onClick=onDismiss,modifier=Modifier.weight(1f).heightIn(min=48.dp)){Text("取消")}
                 }
             }

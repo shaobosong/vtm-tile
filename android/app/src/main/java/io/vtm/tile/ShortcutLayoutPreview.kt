@@ -1,8 +1,7 @@
 package io.vtm.tile
 
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.layout.Layout
@@ -16,9 +15,10 @@ internal fun shortcutPreviewScale(availableWidth:Int,targetWidth:Int):Float =
     (availableWidth.toFloat()/targetWidth.coerceAtLeast(1)).coerceAtMost(1f)
 
 /** Measure with the workspace width, then scale the whole bar without changing its wrapping. */
-@Composable internal fun ShortcutLayoutPreview(layout:KeyLayout,repeatHz:Int,previewWidth:Dp?=null,modifier:Modifier=Modifier,enabled:Boolean=true) {
+@Composable internal fun ShortcutLayoutPreview(layout:KeyLayout,repeatHz:Int,previewWidth:Dp?=null,modifier:Modifier=Modifier,enabled:Boolean=true,trackpadEnabled:Boolean=false) {
+    var previewTrackpad by remember(trackpadEnabled){mutableStateOf(trackpadEnabled)}
     Layout(
-        content={ShortcutBar(layout,remember{Modifiers()},onKey={},repeatHz=repeatHz,enabled=enabled)},
+        content={ShortcutBar(layout,remember{Modifiers()},onKey={if(it.id=="trackpad")previewTrackpad=!previewTrackpad},repeatHz=repeatHz,enabled=enabled,trackpadEnabled=previewTrackpad)},
         modifier=modifier.fillMaxWidth()
     ) { measurables,constraints->
         val targetWidth=(previewWidth?.roundToPx() ?: constraints.maxWidth).coerceAtLeast(1)

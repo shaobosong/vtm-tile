@@ -24,21 +24,21 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.activity.compose.BackHandler
 
 @OptIn(ExperimentalFoundationApi::class)
-@Composable fun ShortcutButton(key:Shortcut,modifier:Modifier=Modifier,state:Int=0,click:()->Unit,hold:(()->Unit)?=null,repeatHz:Int=10,repeatable:Boolean=false,enabled:Boolean=true,height:Dp=40.dp) {
-    val background by animateColorAsState(if(state==2)MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,label="modifier highlight")
+@Composable fun ShortcutButton(key:Shortcut,modifier:Modifier=Modifier,state:Int=0,click:()->Unit,hold:(()->Unit)?=null,repeatHz:Int=10,repeatable:Boolean=false,enabled:Boolean=true,height:Dp=40.dp,active:Boolean=false) {
+    val background by animateColorAsState(if(state==2 || active)MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,label="modifier highlight")
     Box(modifier.height(height).background(background)
-        .semantics {role=Role.Button;contentDescription=key.accessibleLabel;stateDescription=when(state){1->"单次";2->"锁定";else->"未选中"}}
+        .semantics {role=Role.Button;contentDescription=key.accessibleLabel;stateDescription=if(key.id=="trackpad"){if(active)"已开启" else "已关闭"}else when(state){1->"单次";2->"锁定";else->"未选中"}}
         .shortcutPress(enabled,repeatHz,repeatable,click,hold),contentAlignment=Alignment.Center) {
         Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){
-            val ink=when(state){2->MaterialTheme.colorScheme.onSecondaryContainer;1->MaterialTheme.colorScheme.primary;else->MaterialTheme.colorScheme.onSurface}
+            val ink=if(active)MaterialTheme.colorScheme.onSecondaryContainer else when(state){2->MaterialTheme.colorScheme.onSecondaryContainer;1->MaterialTheme.colorScheme.primary;else->MaterialTheme.colorScheme.onSurface}
             ShortcutContent(key,color=ink,decorative=true)
         }
         // The indicator occupies a fixed corner, so state changes never move the label.
-        if(state!=0)Box(Modifier.align(Alignment.TopEnd).padding(top=8.dp,end=6.dp).size(4.dp).background(MaterialTheme.colorScheme.primary,RoundedCornerShape(2.dp)))
+        if(state!=0 || active)Box(Modifier.align(Alignment.TopEnd).padding(top=8.dp,end=6.dp).size(4.dp).background(MaterialTheme.colorScheme.primary,RoundedCornerShape(2.dp)))
     }
 }
 
-@Composable fun ShortcutBar(layout:KeyLayout,modifiers:Modifiers,onKey:(Shortcut)->Unit,modifier:Modifier=Modifier,repeatHz:Int=10,enabled:Boolean=true,onDismissHandlerChanged:((()->Boolean)?)->Unit={}) {
+@Composable fun ShortcutBar(layout:KeyLayout,modifiers:Modifiers,onKey:(Shortcut)->Unit,modifier:Modifier=Modifier,repeatHz:Int=10,enabled:Boolean=true,onDismissHandlerChanged:((()->Boolean)?)->Unit={},trackpadEnabled:Boolean=false) {
     var palette by remember{mutableStateOf<String?>(null)}
     val dismiss=remember{ {if(palette!=null){palette=null;true}else false} }
     val register by rememberUpdatedState(onDismissHandlerChanged)
@@ -61,8 +61,8 @@ import androidx.activity.compose.BackHandler
                 @Composable fun button(key:Shortcut,m:Modifier,anchor:String){
                     var bounds by remember{mutableStateOf(Rect.Zero)}
                     Box(m.onGloballyPositioned{bounds=it.boundsInWindow()}) {
-                        ShortcutKey(key,modifiers,onKey,Modifier.fillMaxWidth(),repeatHz,enabled,onKeyboardHold={palette=anchor})
-                        if(palette==anchor && enabled)ShortcutPalette(modifiers,repeatHz,onKey,onDismiss={palette=null},anchorBounds=bounds)
+                        ShortcutKey(key,modifiers,onKey,Modifier.fillMaxWidth(),repeatHz,enabled,onKeyboardHold={palette=anchor},trackpadEnabled=trackpadEnabled)
+                        if(palette==anchor && enabled)ShortcutPalette(modifiers,repeatHz,onKey,onDismiss={palette=null},anchorBounds=bounds,trackpadEnabled=trackpadEnabled)
                     }
                 }
                 if(layout.scroll){

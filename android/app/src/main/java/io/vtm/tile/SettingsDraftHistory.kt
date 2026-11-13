@@ -2,9 +2,9 @@ package io.vtm.tile
 
 import androidx.compose.runtime.*
 
-data class SettingsDraftSnapshot(val theme:String,val font:Float,val repeatHz:Int,val scroll:Boolean,val editor:EditableLayout,val background:WorkspaceBackground=WorkspaceBackground(),val terminalFit:Boolean=false,val fontFile:String?=null,val fontName:String?=null,val keepAlive:Boolean=false,val terminalGestureDrag:Boolean=false,val keepScreenOn:Boolean=false,val fontFiles:List<String> = emptyList(),val cellWidth:Float=1f) {
-    constructor(value:WorkspaceSettingsValue):this(value.theme,value.font,value.repeatHz,value.layout.scroll,EditableLayout(value.layout),value.background,value.terminalFit,value.fontFile,value.fontName,value.keepAlive,value.terminalGestureDrag,value.keepScreenOn,value.fontFiles,value.cellWidth)
-    val value get()=WorkspaceSettingsValue(theme,font,editor.export(scroll),repeatHz,background,terminalFit,fontFile,fontName,keepAlive,terminalGestureDrag,keepScreenOn,fontFiles,cellWidth)
+data class SettingsDraftSnapshot(val theme:String,val font:Float,val repeatHz:Int,val scroll:Boolean,val editor:EditableLayout,val background:WorkspaceBackground=WorkspaceBackground(),val terminalFit:Boolean=false,val fontFile:String?=null,val fontName:String?=null,val keepAlive:Boolean=false,val terminalGestureDrag:Boolean=false,val keepScreenOn:Boolean=false,val fontFiles:List<String> = emptyList(),val cellWidth:Float=1f,val terminalInputMode:TerminalInputMode=TerminalInputMode.DIRECT,val trackpad:TrackpadSettings=TrackpadSettings()) {
+    constructor(value:WorkspaceSettingsValue):this(value.theme,value.font,value.repeatHz,value.layout.scroll,EditableLayout(value.layout),value.background,value.terminalFit,value.fontFile,value.fontName,value.keepAlive,value.terminalGestureDrag,value.keepScreenOn,value.fontFiles,value.cellWidth,value.terminalInputMode,value.trackpad)
+    val value get()=WorkspaceSettingsValue(theme,font,editor.export(scroll),repeatHz,background,terminalFit,fontFile,fontName,keepAlive,terminalGestureDrag,keepScreenOn,fontFiles,cellWidth,terminalInputMode,trackpad)
 }
 
 /** Logical availability is independent of short-lived gesture transactions. */

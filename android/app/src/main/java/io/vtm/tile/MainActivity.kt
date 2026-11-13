@@ -25,6 +25,7 @@ class MainActivity:ComponentActivity() {
         super.onCreate(savedInstanceState)
         if(android.os.Build.VERSION.SDK_INT>=33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),1)
         WorkspaceFonts(this).prune(WorkspaceSettingsStore(this).load().fontIds)
+        TrackpadCursorImages(this).prune(WorkspaceSettingsStore(this).load().trackpad.retainedImages)
         setContent {
             val store=remember{WorkspaceSettingsStore(this)}
             var settings by remember{mutableStateOf(store.load())}
@@ -72,6 +73,9 @@ class MainActivity:ComponentActivity() {
         val viewGeneration=if(interactive)attempt.generation else displayedGeneration
         SideEffect { if(interactive)displayedGeneration=attempt.generation else if(attempt.phase==ConnectionPhase.IDLE){displayedGeneration=null;terminal=null} }
         val allowInput=interactive && !showSettings && !showDetails
+        fun toggleTrackpad() {
+            if(allowInput)store.save(store.load().let{it.copy(terminalInputMode=it.terminalInputMode.toggled())})
+        }
         LaunchedEffect(attempt.generation,attempt.phase){modifiers.clear();if(attempt.phase==ConnectionPhase.FINISHED){showDetails=false}}
         LaunchedEffect(Workspace.connected){if(!Workspace.connected){modifiers.clear();showDetails=false}}
         BoxWithConstraints(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
@@ -81,15 +85,17 @@ class MainActivity:ComponentActivity() {
                 ServerHeader(Workspace.profile ?: attempt.profile?.let{Profile.from(it)},onDetails={if(allowInput)showDetails=true}) {
                     WorkspaceActionsMenu(enabled=allowInput,onToggleKeyboard={terminal?.toggleKeyboard()},
                         onPaste={val clip=getSystemService(android.content.ClipboardManager::class.java).primaryClip;clip?.getItemAt(0)?.coerceToText(this@MainActivity)?.let{terminal?.paste(it.toString())}},
-                        onSettings={showSettings=true},onDetails={showDetails=true},onDisconnect={Workspace.disconnect(this@MainActivity)})
+                        onSettings={showSettings=true},onDetails={showDetails=true},onDisconnect={Workspace.disconnect(this@MainActivity)},
+                        trackpadEnabled=settings.terminalInputMode==TerminalInputMode.TRACKPAD,onToggleTrackpad={toggleTrackpad()})
                 }
-                key(viewGeneration) { AndroidView(factory={TerminalView(it,Workspace.keyboardState).also {terminal=it}},update={Workspace.revision;it.setInteractionAllowed(allowInput);it.terminal.setTerminalFit(settings.terminalFit);it.terminal.setTerminalGestureDrag(settings.terminalGestureDrag);if(interactive)it.bind();it.setFontSize(settings.font,false);it.setFontFamily(settings.fontIds);it.terminal.setCellWidthScale(settings.cellWidth);it.setWorkspaceBackground(settings.background);it.modifierState=modifiers},modifier=Modifier.weight(1f).fillMaxWidth().clipToBounds()) }
+                key(viewGeneration) { AndroidView(factory={TerminalView(it,Workspace.keyboardState).also {terminal=it}},update={Workspace.revision;it.setInteractionAllowed(allowInput);it.terminal.setTerminalFit(settings.terminalFit);it.terminal.setTerminalGestureDrag(settings.terminalGestureDrag);if(interactive)it.bind();it.setFontSize(settings.font,false);it.setFontFamily(settings.fontIds);it.terminal.setCellWidthScale(settings.cellWidth);it.setWorkspaceBackground(settings.background);it.setInputMode(settings.terminalInputMode,settings.terminalFit,settings.trackpad);it.modifierState=modifiers},modifier=Modifier.weight(1f).fillMaxWidth().clipToBounds()) }
                 ShortcutBar(keyLayout,modifiers,onKey={key->when(key.id){
+                    "trackpad"->toggleTrackpad()
                     "keyboard"->terminal?.toggleKeyboard()
                     "paste"->{val clip=getSystemService(android.content.ClipboardManager::class.java).primaryClip;clip?.getItemAt(0)?.coerceToText(this@MainActivity)?.let{terminal?.paste(it.toString())}}
                     "disconnect"->Workspace.disconnect(this@MainActivity)
                     else->if(key.isTextInput)terminal?.text(key.text) else terminal?.special(key.vk,key.keyId,key.text)
-                }},modifier=Modifier.heightIn(max=maxBarHeight).verticalScroll(rememberScrollState()),repeatHz=settings.repeatHz,enabled=allowInput,onDismissHandlerChanged={terminal?.beforeKeyboardBack=it})
+                }},modifier=Modifier.heightIn(max=maxBarHeight).verticalScroll(rememberScrollState()),repeatHz=settings.repeatHz,enabled=allowInput,onDismissHandlerChanged={terminal?.beforeKeyboardBack=it},trackpadEnabled=settings.terminalInputMode==TerminalInputMode.TRACKPAD)
             }
         } else Box(Modifier.fillMaxSize(),contentAlignment=androidx.compose.ui.Alignment.TopCenter) {
             Column(Modifier.widthIn(max=720.dp).fillMaxSize().padding(horizontal=24.dp)) {

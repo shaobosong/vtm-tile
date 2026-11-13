@@ -16,17 +16,28 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-val Shortcut.accessibleLabel:String get()=when(id){"delete"->"Delete";"backspace"->"Backspace";"space"->"空格";else->label}
+val Shortcut.accessibleLabel:String get()=when(id){"delete"->"Delete";"backspace"->"Backspace";"space"->"空格";"trackpad"->"切换触摸板模式";else->label}
 val Shortcut.isTextInput:Boolean get()=vk==0 && text.isNotEmpty()
 
 /** Shared by the picker, previews, editor and live bar; no font-dependent action emoji. */
 @Composable fun ShortcutContent(key:Shortcut,modifier:Modifier=Modifier,color:Color=LocalContentColor.current,style:TextStyle=MaterialTheme.typography.labelMedium.copy(fontSize=12.sp),decorative:Boolean=false) {
     val tagged=modifier.testTag("shortcut-content-${key.id}")
     val labeled=if(decorative)tagged else tagged.semantics{contentDescription=key.accessibleLabel}
-    if(key.id in listOf("keyboard","paste","disconnect"))Canvas(labeled.size(22.dp,18.dp)) {
+    if(key.id in listOf("keyboard","paste","disconnect","trackpad"))Canvas(labeled.size(22.dp,18.dp)) {
         val ink=color
         fun line(x:Float,y:Float,x2:Float,y2:Float)=drawLine(ink,Offset(x.dp.toPx(),y.dp.toPx()),Offset(x2.dp.toPx(),y2.dp.toPx()),1.5.dp.toPx())
         when(key.id) {
+            "trackpad"->{
+                drawRoundRect(ink,Offset(1.dp.toPx(),4.dp.toPx()),Size(17.dp.toPx(),13.dp.toPx()),androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()),style=Stroke(1.5.dp.toPx()))
+                line(2f,13f,17f,13f);line(9.5f,13f,9.5f,16f)
+                val arrow=androidx.compose.ui.graphics.Path().apply {
+                    moveTo(14.dp.toPx(),1.dp.toPx());lineTo(14.dp.toPx(),10.dp.toPx())
+                    lineTo(16.5.dp.toPx(),7.5.dp.toPx());lineTo(19.dp.toPx(),12.dp.toPx())
+                    lineTo(21.dp.toPx(),11.dp.toPx());lineTo(18.5.dp.toPx(),6.5.dp.toPx())
+                    lineTo(22.dp.toPx(),6.5.dp.toPx());close()
+                }
+                drawPath(arrow,ink)
+            }
             "keyboard"->{
                 drawRoundRect(ink,topLeft=Offset(1.dp.toPx(),1.dp.toPx()),size=Size(size.width-2.dp.toPx(),size.height-2.dp.toPx()),cornerRadius=androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()),style=Stroke(1.5.dp.toPx()))
                 for(y in 0..1)for(x in 0..3)drawRect(ink,Offset((4+x*4).dp.toPx(),(4+y*4).dp.toPx()),Size(2.dp.toPx(),2.dp.toPx()))

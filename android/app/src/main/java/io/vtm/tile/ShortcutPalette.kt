@@ -26,12 +26,12 @@ import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.*
 
 /** One key behavior for live rows, previews and the complete palette. */
-@Composable internal fun ShortcutKey(key:Shortcut,modifiers:Modifiers,onKey:(Shortcut)->Unit,modifier:Modifier=Modifier,hz:Int=DEFAULT_REPEAT_HZ,enabled:Boolean=true,onKeyboardHold:()->Unit={},height:Dp=40.dp) {
+@Composable internal fun ShortcutKey(key:Shortcut,modifiers:Modifiers,onKey:(Shortcut)->Unit,modifier:Modifier=Modifier,hz:Int=DEFAULT_REPEAT_HZ,enabled:Boolean=true,onKeyboardHold:()->Unit={},height:Dp=40.dp,trackpadEnabled:Boolean=false) {
     val isModifier=key.id in listOf("ctrl","alt","shift")
     ShortcutButton(key,modifier,modifiers.state(key.id),click={
         if(isModifier)modifiers.set(key.id,if(modifiers.state(key.id)==0)1 else 0)else onKey(key)
     },hold=when{isModifier->{{modifiers.set(key.id,2)}};key.id=="keyboard"->onKeyboardHold;else->null},
-        repeatHz=hz,repeatable=key.repeats(),enabled=enabled,height=height)
+        repeatHz=hz,repeatable=key.repeats(),enabled=enabled,height=height,active=key.id=="trackpad" && trackpadEnabled)
 }
 
 internal data class PaletteLayout(val position:IntOffset,val width:Int,val rows:Int,val columns:Int,val cell:Int,val padding:Int) {
@@ -52,7 +52,7 @@ internal fun paletteLayout(visible:IntRect,anchor:IntRect,cell:Int,margin:Int,pa
     return PaletteLayout(IntOffset(x,y),width,rows,columns,cell,padding)
 }
 
-@Composable internal fun ShortcutPalette(modifiers:Modifiers,hz:Int,onKey:(Shortcut)->Unit,onDismiss:()->Unit,anchorBounds:Rect) {
+@Composable internal fun ShortcutPalette(modifiers:Modifiers,hz:Int,onKey:(Shortcut)->Unit,onDismiss:()->Unit,anchorBounds:Rect,trackpadEnabled:Boolean=false) {
     val density=LocalDensity.current
     val window=LocalWindowInfo.current.containerSize
     // Observe IME animation insets so the visible frame is refreshed as the keyboard moves.
@@ -69,7 +69,7 @@ internal fun paletteLayout(visible:IntRect,anchor:IntRect,cell:Int,margin:Int,pa
     val cell=remember(density,style,measurer){with(density){
         val base=32.dp.roundToPx()
         if(fontScale<=1f)base else {
-            val sizes=ShortcutKeys.all.filter{it.id !in listOf("keyboard","paste","disconnect")}.map{measurer.measure(AnnotatedString(it.label),style).size}
+            val sizes=ShortcutKeys.all.filter{it.id !in listOf("keyboard","paste","disconnect","trackpad")}.map{measurer.measure(AnnotatedString(it.label),style).size}
             maxOf(base,sizes.maxOf{maxOf(it.width,it.height)}+4.dp.roundToPx())
         }
     }}
@@ -141,7 +141,7 @@ internal fun paletteLayout(visible:IntRect,anchor:IntRect,cell:Int,margin:Int,pa
                     ShortcutKey(key,modifiers,onKey={
                         if(it.id=="keyboard")onDismiss()
                         onKey(it)
-                    },modifier=Modifier.fillMaxWidth(),hz=hz,enabled=!dragging && !closing,height=with(density){layout.cell.toDp()})
+                    },modifier=Modifier.fillMaxWidth(),hz=hz,enabled=!dragging && !closing,height=with(density){layout.cell.toDp()},trackpadEnabled=trackpadEnabled)
                 }
             }
         }
