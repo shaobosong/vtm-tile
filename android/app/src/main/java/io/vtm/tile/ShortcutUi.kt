@@ -20,25 +20,27 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.Dp
 
 @OptIn(ExperimentalFoundationApi::class)
-@Composable fun ShortcutButton(key:Shortcut,modifier:Modifier=Modifier,state:Int=0,click:()->Unit,hold:(()->Unit)?=null,repeatHz:Int=10,repeatable:Boolean=false,enabled:Boolean=true,height:Dp=40.dp,active:Boolean=false) {
+@Composable fun ShortcutButton(key:Shortcut,modifier:Modifier=Modifier,state:Int=0,click:()->Unit,hold:(()->Unit)?=null,repeatHz:Int=10,repeatable:Boolean=false,enabled:Boolean=true,height:Dp=40.dp,active:Boolean=false,keyboardMode:WorkspaceInputMode=WorkspaceInputMode.HIDDEN) {
     val background by animateColorAsState(if(state==2 || active)MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,label="modifier highlight")
     Box(modifier.height(height).background(background)
         .semantics {role=Role.Button;contentDescription=key.accessibleLabel;stateDescription=when(key.id){
             "trackpad"->if(active)"已开启" else "已关闭"
-            "keyboard"->if(active)"VTM 面板已展开" else "VTM 面板未展开"
+            "keyboard"->when(keyboardMode){WorkspaceInputMode.HIDDEN->"输入区已收起";WorkspaceInputMode.IME->"系统键盘已展开";WorkspaceInputMode.VTM->"VTM 面板已展开"}
             else->when(state){1->"单次";2->"锁定";else->"未选中"}
         }}
-        .shortcutPress(enabled,repeatHz,repeatable,click,hold),contentAlignment=Alignment.Center) {
+        .shortcutPress(enabled,repeatHz,repeatable,click,hold,clickLabel=if(key.id=="keyboard"){
+            if(keyboardMode==WorkspaceInputMode.IME)"切换至 VTM 按键面板" else "打开系统键盘"
+        }else null),contentAlignment=Alignment.Center) {
         Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){
             val ink=if(active)MaterialTheme.colorScheme.onSecondaryContainer else when(state){2->MaterialTheme.colorScheme.onSecondaryContainer;1->MaterialTheme.colorScheme.primary;else->MaterialTheme.colorScheme.onSurface}
-            ShortcutContent(key,color=ink,decorative=true)
+            ShortcutContent(key,color=ink,decorative=true,keyboardMode=keyboardMode)
         }
         // The indicator occupies a fixed corner, so state changes never move the label.
         if(state!=0 || active)Box(Modifier.align(Alignment.TopEnd).padding(top=8.dp,end=6.dp).size(4.dp).background(MaterialTheme.colorScheme.primary,RoundedCornerShape(2.dp)))
     }
 }
 
-@Composable fun ShortcutBar(layout:KeyLayout,modifiers:Modifiers,onKey:(Shortcut)->Unit,modifier:Modifier=Modifier,repeatHz:Int=10,enabled:Boolean=true,trackpadEnabled:Boolean=false,keyboardPanelActive:Boolean=false,onKeyboardHold:()->Unit={}) {
+@Composable fun ShortcutBar(layout:KeyLayout,modifiers:Modifiers,onKey:(Shortcut)->Unit,modifier:Modifier=Modifier,repeatHz:Int=10,enabled:Boolean=true,trackpadEnabled:Boolean=false,keyboardMode:WorkspaceInputMode=WorkspaceInputMode.HIDDEN) {
     val platformConfiguration=LocalViewConfiguration.current
     val compactConfiguration=remember(platformConfiguration){object:ViewConfiguration by platformConfiguration {
         override val minimumTouchTargetSize=DpSize.Zero
@@ -53,7 +55,7 @@ import androidx.compose.ui.unit.Dp
                 fun keyWidth(key:Shortcut)=if(key.label.length>5)56.dp else 40.dp
                 @Composable fun button(key:Shortcut,m:Modifier){
                     Box(m) {
-                        ShortcutKey(key,modifiers,onKey,Modifier.fillMaxWidth(),repeatHz,enabled,onKeyboardHold=onKeyboardHold,trackpadEnabled=trackpadEnabled,keyboardPanelActive=keyboardPanelActive)
+                        ShortcutKey(key,modifiers,onKey,Modifier.fillMaxWidth(),repeatHz,enabled,trackpadEnabled=trackpadEnabled,keyboardMode=keyboardMode)
                     }
                 }
                 if(layout.scroll){

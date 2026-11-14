@@ -260,7 +260,7 @@ class TerminalView internal constructor(context:Context,val keyboardState:Worksp
         terminal.onKeyUp(code,KeyEvent(KeyEvent.ACTION_UP,code));modifierState?.consume()
     }
     fun toggleKeyboard(){if(inputEnabled)keyboard.toggle()}
-    fun showVtmKeys(){if(inputEnabled)keyboard.showVtm()}
+    internal fun setMenuDismissHandler(handler:(()->Unit)?)=keyboard.setMenuDismissHandler(handler)
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         trackpad.attach()

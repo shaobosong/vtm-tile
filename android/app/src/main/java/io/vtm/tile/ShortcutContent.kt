@@ -4,6 +4,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -20,9 +23,14 @@ val Shortcut.accessibleLabel:String get()=when(id){"insert"->"Insert";"delete"->
 val Shortcut.isTextInput:Boolean get()=vk==0 && text.isNotEmpty()
 
 /** Shared by the picker, previews, editor and live bar; no font-dependent action emoji. */
-@Composable fun ShortcutContent(key:Shortcut,modifier:Modifier=Modifier,color:Color=LocalContentColor.current,style:TextStyle=MaterialTheme.typography.labelMedium.copy(fontSize=12.sp),decorative:Boolean=false) {
+@Composable fun ShortcutContent(key:Shortcut,modifier:Modifier=Modifier,color:Color=LocalContentColor.current,style:TextStyle=MaterialTheme.typography.labelMedium.copy(fontSize=12.sp),decorative:Boolean=false,keyboardMode:WorkspaceInputMode=WorkspaceInputMode.HIDDEN) {
     val tagged=modifier.testTag("shortcut-content-${key.id}")
     val labeled=if(decorative)tagged else tagged.semantics{contentDescription=key.accessibleLabel}
+    val bottom=if(key.id=="keyboard"){
+        val progress by animateFloatAsState(if(keyboardMode==WorkspaceInputMode.IME)1f else 0f,
+            animationSpec=spring(dampingRatio=.75f,stiffness=900f),label="keyboard bottom row")
+        progress
+    }else 0f
     if(key.id in listOf("keyboard","paste","disconnect","trackpad"))Canvas(labeled.size(22.dp,18.dp)) {
         val ink=color
         fun line(x:Float,y:Float,x2:Float,y2:Float)=drawLine(ink,Offset(x.dp.toPx(),y.dp.toPx()),Offset(x2.dp.toPx(),y2.dp.toPx()),1.5.dp.toPx())
@@ -41,7 +49,11 @@ val Shortcut.isTextInput:Boolean get()=vk==0 && text.isNotEmpty()
             "keyboard"->{
                 drawRoundRect(ink,topLeft=Offset(1.dp.toPx(),1.dp.toPx()),size=Size(size.width-2.dp.toPx(),size.height-2.dp.toPx()),cornerRadius=androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()),style=Stroke(1.5.dp.toPx()))
                 for(y in 0..1)for(x in 0..3)drawRect(ink,Offset((4+x*4).dp.toPx(),(4+y*4).dp.toPx()),Size(2.dp.toPx(),2.dp.toPx()))
-                line(7f,13f,15f,13f)
+                // Keep the original stroke at rest, avoiding seams at fractional densities.
+                if(bottom==0f)line(7f,13f,15f,13f)
+                else for(x in 0..3)drawRect(ink,
+                    Offset((7+x*2+(x*2-3)*bottom).dp.toPx(),(12.25f-.25f*bottom).dp.toPx()),
+                    Size(2.dp.toPx(),(1.5f+.5f*bottom).dp.toPx()))
             }
             "paste"->{
                 drawRoundRect(ink,Offset(5.dp.toPx(),3.dp.toPx()),Size(12.dp.toPx(),14.dp.toPx()),androidx.compose.ui.geometry.CornerRadius(1.dp.toPx()),style=Stroke(1.5.dp.toPx()))

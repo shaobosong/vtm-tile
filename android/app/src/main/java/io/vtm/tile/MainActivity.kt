@@ -60,6 +60,7 @@ class MainActivity:ComponentActivity() {
     @Composable private fun App(settings:WorkspaceSettingsValue,store:WorkspaceSettingsStore) {
         var showSettings by remember{mutableStateOf(false)}
         var showDetails by remember{mutableStateOf(false)}
+        val actionsMenu=remember{WorkspaceMenuState()}
         // Child editors, menus, dialogs and the IME retain their own higher-priority handlers.
         BackHandler(enabled=!showSettings && !showDetails) {moveTaskToBack(true)}
         val keyLayout=settings.layout
@@ -86,6 +87,9 @@ class MainActivity:ComponentActivity() {
         val viewGeneration=if(interactive)attempt.generation else displayedGeneration
         SideEffect { if(interactive)displayedGeneration=attempt.generation else if(attempt.phase==ConnectionPhase.IDLE){displayedGeneration=null;terminal=null} }
         val allowInput=interactive && !showSettings && !showDetails
+        val dismissMenu:(()->Unit)?=if(actionsMenu.expanded && allowInput)actionsMenu::dismiss else null
+        val menuHost=terminal
+        SideEffect{menuHost?.setMenuDismissHandler(dismissMenu)}
         fun toggleTrackpad() {
             if(allowInput)store.save(store.load().let{it.copy(terminalInputMode=it.terminalInputMode.toggled())})
         }
@@ -118,16 +122,15 @@ class MainActivity:ComponentActivity() {
                     WorkspaceActionsMenu(enabled=allowInput,onToggleKeyboard={terminal?.toggleKeyboard()},
                         onPaste={val clip=getSystemService(android.content.ClipboardManager::class.java).primaryClip;clip?.getItemAt(0)?.coerceToText(this@MainActivity)?.let{terminal?.paste(it.toString())}},
                         onSettings={showSettings=true},onDetails={showDetails=true},onDisconnect={Workspace.disconnect(this@MainActivity)},
-                        trackpadEnabled=settings.terminalInputMode==TerminalInputMode.TRACKPAD,onToggleTrackpad={toggleTrackpad()})
+                        trackpadEnabled=settings.terminalInputMode==TerminalInputMode.TRACKPAD,onToggleTrackpad={toggleTrackpad()},state=actionsMenu)
                 }
                 key(viewGeneration) { AndroidView(factory={TerminalView(it,Workspace.keyboardState).also {terminal=it}},update={Workspace.revision;it.setInteractionAllowed(allowInput);it.terminal.setTerminalFit(settings.terminalFit);it.terminal.setTerminalGestureDrag(settings.terminalGestureDrag);if(interactive)it.bind();it.setFontSize(settings.font,false);it.setFontFamily(settings.fontIds);it.terminal.setCellWidthScale(settings.cellWidth);it.setWorkspaceBackground(settings.background);it.setInputMode(settings.terminalInputMode,settings.terminalFit,settings.trackpad);it.modifierState=modifiers},modifier=Modifier.weight(1f).fillMaxWidth().clipToBounds()) }
                 ShortcutBar(keyLayout,modifiers,onKey=::sendKey,
                     modifier=Modifier.heightIn(max=maxBarHeight).verticalScroll(rememberScrollState()).onSizeChanged{shortcutHeight=with(density){it.height.toDp()}},
                     repeatHz=settings.repeatHz,enabled=allowInput,trackpadEnabled=settings.terminalInputMode==TerminalInputMode.TRACKPAD,
-                    keyboardPanelActive=interactive && keyboardState.mode==WorkspaceInputMode.VTM,
-                    onKeyboardHold={terminal?.showVtmKeys()})
+                    keyboardMode=keyboardState.mode)
                 WorkspaceInputDock(keyboardState,inputAvailableHeight,interactive,allowInput,modifiers,settings.repeatHz,::sendKey,
-                    trackpadEnabled=settings.terminalInputMode==TerminalInputMode.TRACKPAD)
+                    trackpadEnabled=settings.terminalInputMode==TerminalInputMode.TRACKPAD,dismissMenu=dismissMenu)
             }
         } else Box(Modifier.fillMaxSize().imePadding(),contentAlignment=androidx.compose.ui.Alignment.TopCenter) {
             Column(Modifier.widthIn(max=720.dp).fillMaxSize().padding(horizontal=24.dp)) {
@@ -152,6 +155,7 @@ class MainActivity:ComponentActivity() {
                     onTrust={request,allow->if(Workspace.hostKeyRequest===request){request.answer(allow);Workspace.hostKeyRequest=null;if(!allow)Workspace.disconnect(this@MainActivity)}})
             }}
         }
+        WorkspaceMenuShield(actionsMenu,Modifier.matchParentSize())
         if(showSettings){
             WorkspaceSettings(settings,onSave={store.save(it);modifiers.clear();showSettings=false},onDismiss={showSettings=false},previewWidth=maxWidth)
         }

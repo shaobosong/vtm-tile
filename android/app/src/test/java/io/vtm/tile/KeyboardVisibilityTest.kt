@@ -7,7 +7,7 @@ class KeyboardVisibilityTest {
     @Test fun vtmRequestsHideAndInvalidatesEveryQueuedImeShow() {
         val host=Host();host.attach();host.visibility.toggle()
         val old=host.requests.last()
-        host.visibility.showVtm()
+        host.visibility.toggle()
         assertEquals(WorkspaceInputMode.VTM,host.state.mode)
         assertFalse(host.requests.last().first);assertFalse(host.visibility.enabled)
         assertFalse(host.visibility.isCurrent(old.second,true))
@@ -16,12 +16,12 @@ class KeyboardVisibilityTest {
     }
     @Test fun toggleFromVtmExplicitlyShowsImeEvenIfItsPreviousHideHasNotFinished() {
         val host=Host();host.attach();host.actual=true
-        host.visibility.showVtm();host.visibility.toggle()
+        host.state.showVtm();host.visibility.toggle()
         assertEquals(WorkspaceInputMode.IME,host.state.mode)
         assertTrue(host.requests.last().first)
     }
     @Test fun vtmSurvivesFocusAndModalInteractionChangesWithoutOpeningIme() {
-        val host=Host();host.attach();host.visibility.showVtm()
+        val host=Host();host.attach();host.state.showVtm()
         host.visibility.focusChanged(false);host.visibility.focusChanged(true)
         host.visibility.interactionChanged(false);host.visibility.interactionChanged(true)
         assertEquals(WorkspaceInputMode.VTM,host.state.mode)
@@ -30,7 +30,7 @@ class KeyboardVisibilityTest {
     private class Host(val state:WorkspaceKeyboardState=WorkspaceKeyboardState()) {
         var actual:Boolean?=false
         val requests=mutableListOf<Pair<Boolean,Long>>()
-        val visibility=KeyboardVisibility(state,{actual},{show,id->requests+=show to id})
+        val visibility=KeyboardVisibility(state,{show,id->requests+=show to id})
         fun attach()=visibility.attach(true,true)
         fun finish() {
             actual=requests.last().first
@@ -38,32 +38,35 @@ class KeyboardVisibilityTest {
         }
     }
 
-    @Test fun droppedHideCanBeRetriedWithoutFlippingIntentBackToShown() {
+    @Test fun lateImeHideCannotOverrideTheNextExplicitSwitch() {
         val host=Host();host.attach()
         host.visibility.toggle();host.finish()
         assertTrue(host.actual!!)
-        host.visibility.toggle() // The platform drops this hide: actual stays visible.
+        host.visibility.toggle() // Hide is pending, but VTM is already the target.
         assertFalse(host.state.shown)
+        assertEquals(WorkspaceInputMode.VTM,host.state.mode)
         assertTrue(host.actual!!)
         val count=host.requests.size
         host.visibility.toggle()
-        assertFalse(host.state.shown)
+        assertTrue(host.state.shown)
         assertEquals(count+1,host.requests.size)
-        assertFalse(host.requests.last().first)
+        assertTrue(host.requests.last().first)
+        host.visibility.observe(false,true) // Old hide acknowledgement.
+        assertTrue(host.state.shown)
         host.finish()
-        assertFalse(host.actual!!)
+        assertTrue(host.actual!!)
     }
 
-    @Test fun droppedShowIsRetriedAndMissingInsetsFallBackToIntent() {
+    @Test fun rapidClicksAdvanceIntentBeforeInsetsOrShowAcknowledgementsArrive() {
         val host=Host();host.attach()
         host.visibility.toggle();host.visibility.toggle()
-        assertTrue(host.state.shown)
+        assertEquals(WorkspaceInputMode.VTM,host.state.mode)
         assertFalse(host.actual!!)
-        assertTrue(host.requests.last().first)
+        assertFalse(host.requests.last().first)
         host.actual=null
         host.visibility.toggle()
-        assertFalse(host.state.shown)
-        assertFalse(host.requests.last().first)
+        assertTrue(host.state.shown)
+        assertTrue(host.requests.last().first)
     }
 
     @Test fun newerHideAndDetachInvalidateQueuedShow() {
@@ -118,13 +121,14 @@ class KeyboardVisibilityTest {
         assertFalse(host.requests.last().first)
     }
 
-    @Test fun menuToggleUsesVisibilityBeforeThePopupTemporarilyHidesIme() {
+    @Test fun unfocusedSwitchAdvancesSavedModeAndAppliesOnFocusRecovery() {
         val host=Host();host.attach()
         host.visibility.toggle();host.finish()
         host.actual=false // Popup activation hides the IME before the focus callback arrives.
         host.visibility.focusChanged(false)
         host.visibility.toggle()
         assertFalse(host.state.shown)
+        assertEquals(WorkspaceInputMode.VTM,host.state.mode)
         host.visibility.focusChanged(true)
         assertFalse(host.requests.last().first)
         host.finish()

@@ -17,8 +17,9 @@ internal fun shortcutPreviewScale(availableWidth:Int,targetWidth:Int):Float =
 /** Measure with the workspace width, then scale the whole bar without changing its wrapping. */
 @Composable internal fun ShortcutLayoutPreview(layout:KeyLayout,repeatHz:Int,previewWidth:Dp?=null,modifier:Modifier=Modifier,enabled:Boolean=true,trackpadEnabled:Boolean=false) {
     var previewTrackpad by remember(trackpadEnabled){mutableStateOf(trackpadEnabled)}
+    val previewKeyboard=remember{WorkspaceKeyboardState()}
     Layout(
-        content={ShortcutBar(layout,remember{Modifiers()},onKey={if(it.id=="trackpad")previewTrackpad=!previewTrackpad},repeatHz=repeatHz,enabled=enabled,trackpadEnabled=previewTrackpad)},
+        content={ShortcutBar(layout,remember{Modifiers()},onKey={when(it.id){"trackpad"->previewTrackpad=!previewTrackpad;"keyboard"->previewKeyboard.toggle()}},repeatHz=repeatHz,enabled=enabled,trackpadEnabled=previewTrackpad,keyboardMode=previewKeyboard.mode)},
         modifier=modifier.fillMaxWidth()
     ) { measurables,constraints->
         val targetWidth=(previewWidth?.roundToPx() ?: constraints.maxWidth).coerceAtLeast(1)

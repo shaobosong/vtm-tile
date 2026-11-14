@@ -13,7 +13,7 @@ import kotlinx.coroutines.*
 
 /** Keep standard Material feedback/semantics; only the held-input behavior is custom. */
 @OptIn(ExperimentalFoundationApi::class)
-fun Modifier.shortcutPress(enabled:Boolean,hz:Int,repeatable:Boolean,click:()->Unit,hold:(()->Unit)?,repeatAllowed:()->Boolean={true})=composed {
+fun Modifier.shortcutPress(enabled:Boolean,hz:Int,repeatable:Boolean,click:()->Unit,hold:(()->Unit)?,repeatAllowed:()->Boolean={true},clickLabel:String?=null)=composed {
     val source=remember{MutableInteractionSource()}
     val pressed by source.collectIsPressedAsState()
     val scope=rememberCoroutineScope()
@@ -33,7 +33,7 @@ fun Modifier.shortcutPress(enabled:Boolean,hz:Int,repeatable:Boolean,click:()->U
         onDispose{cancel();if(view.viewTreeObserver.isAlive)view.viewTreeObserver.removeOnWindowFocusChangeListener(focus);lifecycle.removeObserver(observer)}
     }
     combinedClickable(interactionSource=source,indication=LocalIndication.current,enabled=enabled,
-        onClick={onClick()},onLongClick={
+        onClickLabel=clickLabel,onClick={onClick()},onLongClick={
             if(onHold!=null)onHold?.invoke()
             else if(repeatable && pressed) {
                 task?.cancel()

@@ -3,14 +3,12 @@ package io.vtm.tile
 /** Session intent and observed IME visibility are separate; only the focused host issues effects. */
 internal class KeyboardVisibility(
     private val state:WorkspaceKeyboardState,
-    private val visible:()->Boolean?,
     private val apply:(Boolean,Long)->Unit
 ) {
     private var attached=false
     private var focused=false
     private var allowed=false
     private var unsubscribe:(()->Unit)?=null
-    private var lastVisible:Boolean?=null
     private var pending:Boolean?=null
     private var confirmedShown=false
     private val observer:(Boolean)->Unit={refresh()}
@@ -26,15 +24,11 @@ internal class KeyboardVisibility(
         focusChanged(focused)
     }
     fun focusChanged(value:Boolean) {
-        // A popup can already have hidden the IME when window-focus loss is delivered.
-        // Keep the last visibility observed while we controlled this window.
-        if(focused && !value && lastVisible==null)lastVisible=visible()
         generation++
         focused=value
         pending=null;confirmedShown=false
         unsubscribe?.invoke();unsubscribe=null
         if(attached && focused) {
-            lastVisible=visible()
             unsubscribe=state.observe(observer)
         }
     }
@@ -45,12 +39,9 @@ internal class KeyboardVisibility(
     }
     fun toggle() {
         if(!attached || !allowed)return
-        // A VTM -> IME request is explicit, even while the old IME hide is animating.
-        if(state.mode==WorkspaceInputMode.VTM){state.request(true);return}
-        val actual=if(focused)visible() else lastVisible
-        state.request(!(actual ?: state.shown))
+        // Advance intent even while the previous platform animation is still in flight.
+        state.toggle()
     }
-    fun showVtm() {if(attached && allowed)state.showVtm()}
     private fun refresh() {
         if(!active)return
         generation++
@@ -61,7 +52,6 @@ internal class KeyboardVisibility(
     fun isCurrent(id:Long,show:Boolean)=active && generation==id && (allowed && state.shown)==show
     fun observe(actual:Boolean,settled:Boolean) {
         if(!active)return
-        lastVisible=actual
         if(!settled)return
         if(pending==actual) {
             pending=null
@@ -75,7 +65,7 @@ internal class KeyboardVisibility(
     fun detach() {
         generation++
         attached=false;focused=false
-        pending=null;confirmedShown=false;lastVisible=null
+        pending=null;confirmedShown=false
         unsubscribe?.invoke();unsubscribe=null
     }
 }

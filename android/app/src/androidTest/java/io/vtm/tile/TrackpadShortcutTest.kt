@@ -26,7 +26,7 @@ class TrackpadShortcutTest {
             WorkspaceActionsMenu(onToggleKeyboard={},onPaste={},onSettings={},onDetails={},onDisconnect={},
                 trackpadEnabled=mode==TerminalInputMode.TRACKPAD,onToggleTrackpad={toggle()})
             ShortcutBar(KeyLayout(rows=listOf(listOf("trackpad","keyboard"))),remember{Modifiers()},
-                onKey={if(it.id=="trackpad")toggle()},trackpadEnabled=mode==TerminalInputMode.TRACKPAD,onKeyboardHold={keyboard.showVtm()})
+                onKey={if(it.id=="trackpad")toggle()else if(it.id=="keyboard")keyboard.toggle()},trackpadEnabled=mode==TerminalInputMode.TRACKPAD,keyboardMode=keyboard.mode)
             WorkspaceInputDock(keyboard,400.dp,true,true,remember{Modifiers()},10,{if(it.id=="trackpad")toggle()},trackpadEnabled=mode==TerminalInputMode.TRACKPAD)
         } } }
         compose.onNodeWithContentDescription("切换触摸板模式").assert(state("已关闭"))
@@ -35,7 +35,7 @@ class TrackpadShortcutTest {
         compose.onNodeWithContentDescription("切换触摸板模式").assert(state("已开启"))
         compose.onNodeWithContentDescription("切换触摸板模式").performTouchInput { longClick(durationMillis=1500) }
         compose.runOnIdle { assertEquals(2,toggles);assertEquals(TerminalInputMode.DIRECT,mode) }
-        compose.onNodeWithContentDescription("键盘").performTouchInput { longClick() }
+        compose.onNodeWithContentDescription("键盘").performClick().performTouchInput { longClick() }
         compose.onNodeWithTag("vtm-key-grid").performScrollToNode(hasContentDescription("切换触摸板模式"))
         val panelKey=compose.onNode(hasContentDescription("切换触摸板模式") and hasAnyAncestor(hasTestTag("vtm-key-panel")))
         panelKey.assert(state("已关闭")).performClick().assert(state("已开启"))

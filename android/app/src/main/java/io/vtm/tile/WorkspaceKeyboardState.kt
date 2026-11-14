@@ -14,7 +14,7 @@ class WorkspaceKeyboardState {
     private var panelHeight=0
     private val imeHeights=mutableMapOf<Pair<Int,Int>,Int>()
     private var observer:((Boolean)->Unit)?=null
-    fun toggle()=set(if(shown)WorkspaceInputMode.HIDDEN else WorkspaceInputMode.IME)
+    fun toggle()=requestMode(if(mode==WorkspaceInputMode.IME)WorkspaceInputMode.VTM else WorkspaceInputMode.IME)
     fun hide()=set(WorkspaceInputMode.HIDDEN)
     fun showVtm()=requestMode(WorkspaceInputMode.VTM)
     internal fun recordPanelHeight(height:Int){panelHeight=height}

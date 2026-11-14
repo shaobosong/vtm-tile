@@ -20,6 +20,7 @@ class WorkspaceInputDockTest {
     private val state=WorkspaceKeyboardState()
     private val modifiers=Modifiers()
     private val emitted=mutableListOf<String>()
+    private val menu=WorkspaceMenuState()
     private fun mount(){
         compose.setContent{MaterialTheme{
             BoxWithConstraints(Modifier.requiredSize(320.dp,600.dp).testTag("workspace")){
@@ -27,20 +28,24 @@ class WorkspaceInputDockTest {
                 fun key(key:Shortcut){if(key.id=="keyboard")state.toggle() else emitted.add(key.id)}
                 Column(Modifier.fillMaxSize()){
                     Box(Modifier.weight(1f).fillMaxWidth().testTag("terminal")){
-                        WorkspaceActionsMenu(onToggleKeyboard={state.toggle()},onPaste={},onSettings={},onDetails={},onDisconnect={})
+                        WorkspaceActionsMenu(onToggleKeyboard={state.toggle()},onPaste={},onSettings={},onDetails={},onDisconnect={},state=menu)
                     }
-                    ShortcutBar(KeyLayout(),modifiers,::key,Modifier.testTag("custom-bar"),keyboardPanelActive=state.mode==WorkspaceInputMode.VTM,onKeyboardHold={state.showVtm()})
-                    WorkspaceInputDock(state,available,true,true,modifiers,10,::key)
+                    ShortcutBar(KeyLayout(),modifiers,::key,Modifier.testTag("custom-bar"),keyboardMode=state.mode)
+                    WorkspaceInputDock(state,available,true,true,modifiers,10,::key,dismissMenu=if(menu.expanded)menu::dismiss else null)
                 }
+                WorkspaceMenuShield(menu,Modifier.matchParentSize())
             }
         }}
     }
-    private fun open(){compose.onNodeWithContentDescription("键盘").performTouchInput{longClick()}}
+    private fun open(){
+        val button=compose.onNode(hasContentDescription("键盘") and hasAnyAncestor(hasTestTag("custom-bar")))
+        button.performClick().performClick()
+    }
     private fun key(label:String):SemanticsNodeInteraction{
         compose.onNodeWithTag("vtm-key-grid").performScrollToNode(hasContentDescription(label))
         return compose.onNode(hasContentDescription(label) and hasAnyAncestor(hasTestTag("vtm-key-panel")))
     }
-    @Test fun longPressDocksBelowTheBarAndVerticalScrollNeverDismissesOrTypes(){
+    @Test fun clickingDocksBelowTheBarAndVerticalScrollNeverDismissesOrTypes(){
         mount();open()
         val terminal=compose.onNodeWithTag("terminal").getUnclippedBoundsInRoot()
         val bar=compose.onNodeWithTag("custom-bar").getUnclippedBoundsInRoot()
@@ -76,13 +81,26 @@ class WorkspaceInputDockTest {
         key("Esc").performClick()
         compose.runOnIdle{assertEquals(listOf("esc"),emitted);assertEquals(2,modifiers.alt)}
     }
+    @Test fun outsideMenuTapDoesNotAlsoActivateTheKeyboardUnderneath(){
+        mount();open()
+        val keyboard=compose.onNode(hasContentDescription("键盘") and hasAnyAncestor(hasTestTag("custom-bar")))
+        val button=keyboard.fetchSemanticsNode().boundsInRoot
+        compose.onNodeWithContentDescription("更多操作").performClick()
+        val shield=compose.onNodeWithTag("workspace-menu-shield")
+        val position=button.center-shield.fetchSemanticsNode().boundsInRoot.topLeft
+        shield.performTouchInput{click(position)}
+        compose.onNodeWithText("切换键盘").assertDoesNotExist()
+        compose.runOnIdle{assertEquals(WorkspaceInputMode.VTM,state.mode)}
+        keyboard.performTouchInput{click()}
+        compose.runOnIdle{assertEquals(WorkspaceInputMode.IME,state.mode)}
+    }
     @Test fun allKeyboardIconsFollowPanelVisibilityAndResetWhenReturningToIme(){
         mount();open()
         val expanded=SemanticsMatcher.expectValue(SemanticsProperties.StateDescription,"VTM 面板已展开")
-        val closed=SemanticsMatcher.expectValue(SemanticsProperties.StateDescription,"VTM 面板未展开")
+        val closed=SemanticsMatcher.expectValue(SemanticsProperties.StateDescription,"输入区已收起")
         compose.onNode(hasContentDescription("键盘") and hasAnyAncestor(hasTestTag("custom-bar"))).assert(expanded)
         key("键盘").assert(expanded).performClick()
-        compose.onNode(hasContentDescription("键盘") and hasAnyAncestor(hasTestTag("custom-bar"))).assert(closed)
+        compose.onNode(hasContentDescription("键盘") and hasAnyAncestor(hasTestTag("custom-bar"))).assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription,"系统键盘已展开"))
         compose.runOnIdle{state.hide()}
         open()
         compose.runOnIdle{compose.activity.onBackPressedDispatcher.onBackPressed()}

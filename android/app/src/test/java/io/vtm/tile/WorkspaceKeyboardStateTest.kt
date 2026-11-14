@@ -4,6 +4,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WorkspaceKeyboardStateTest {
+    @Test fun clicksOpenImeThenAlternateWithVtmUntilExplicitDismissal() {
+        val state=WorkspaceKeyboardState()
+        assertEquals(WorkspaceInputMode.HIDDEN,state.mode)
+        repeat(4){
+            state.toggle();assertEquals(WorkspaceInputMode.IME,state.mode)
+            state.toggle();assertEquals(WorkspaceInputMode.VTM,state.mode)
+        }
+        state.hide();assertEquals(WorkspaceInputMode.HIDDEN,state.mode)
+        state.toggle();assertEquals(WorkspaceInputMode.IME,state.mode)
+    }
     @Test fun vtmAndImeAreMutuallyExclusiveAndExplicitOpenAlwaysLeavesVtm() {
         val state=WorkspaceKeyboardState()
         state.showVtm();assertEquals(WorkspaceInputMode.VTM,state.mode);assertFalse(state.shown)

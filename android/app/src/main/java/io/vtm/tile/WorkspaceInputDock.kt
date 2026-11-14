@@ -19,7 +19,7 @@ internal fun inputDockLayout(available:Int,ime:Int,desired:Int,handoff:Int,showP
 /** Occupies the same bottom region as the IME instead of drawing over the terminal. */
 @Composable internal fun WorkspaceInputDock(
     state:WorkspaceKeyboardState,availableHeight:androidx.compose.ui.unit.Dp,
-    interactive:Boolean,enabled:Boolean,modifiers:Modifiers,hz:Int,onKey:(Shortcut)->Unit,trackpadEnabled:Boolean=false
+    interactive:Boolean,enabled:Boolean,modifiers:Modifiers,hz:Int,onKey:(Shortcut)->Unit,trackpadEnabled:Boolean=false,dismissMenu:(()->Unit)?=null
 ) {
     val density=LocalDensity.current
     val config=LocalConfiguration.current
@@ -32,7 +32,7 @@ internal fun inputDockLayout(available:Int,ime:Int,desired:Int,handoff:Int,showP
     LaunchedEffect(state.mode,state.imeTransitionHeight){
         if(state.mode==WorkspaceInputMode.IME && state.imeTransitionHeight>0){delay(1500);state.finishImeTransition()}
     }
-    BackHandler(enabled=show && enabled){state.hide()}
+    BackHandler(enabled=show && enabled){if(dismissMenu!=null)dismissMenu()else state.hide()}
     Box(Modifier.fillMaxWidth().height(with(density){layout.occupied.toDp()}).testTag("workspace-input-dock")){
         if(show && layout.panel>0)WorkspaceVtmPanel(modifiers,hz,onKey,Modifier.height(with(density){layout.panel.toDp()}),enabled,trackpadEnabled)
     }
@@ -44,7 +44,7 @@ internal fun inputDockLayout(available:Int,ime:Int,desired:Int,handoff:Int,showP
         Column{
             HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant.copy(alpha=.4f))
             KeyboardDeck(metrics,Modifier.weight(1f)){key,cell->
-                ShortcutKey(key,modifiers,onKey,cell,hz,enabled,height=metrics.height,trackpadEnabled=trackpadEnabled,keyboardPanelActive=true)
+                ShortcutKey(key,modifiers,onKey,cell,hz,enabled,height=metrics.height,trackpadEnabled=trackpadEnabled,keyboardMode=WorkspaceInputMode.VTM)
             }
         }
     }

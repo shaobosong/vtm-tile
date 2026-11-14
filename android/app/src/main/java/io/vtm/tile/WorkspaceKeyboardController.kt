@@ -30,8 +30,9 @@ internal class WorkspaceKeyboardController(
     private var pendingShow:Runnable?=null
     private var confirmation:Runnable?=null
     private val animations=mutableSetOf<WindowInsetsAnimationCompat>()
+    private var dismissMenu:(()->Unit)?=null
     private val imm get()=editor.context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-    private val visibility=KeyboardVisibility(state,::imeVisible,::applyState)
+    private val visibility=KeyboardVisibility(state,::applyState)
     val enabled get()=visibility.enabled
 
     private fun imeVisible()=ViewCompat.getRootWindowInsets(editor)?.isVisible(WindowInsetsCompat.Type.ime())
@@ -65,14 +66,13 @@ internal class WorkspaceKeyboardController(
 
     fun toggle() {
         interactionChanged()
+        if(animations.isEmpty())recordImeHeight()
         visibility.toggle()
         updateBackCallback()
     }
 
-    fun showVtm() {
-        interactionChanged()
-        if(animations.isEmpty())recordImeHeight()
-        visibility.showVtm()
+    fun setMenuDismissHandler(handler:(()->Unit)?) {
+        dismissMenu=handler
         updateBackCallback()
     }
 
@@ -149,13 +149,13 @@ internal class WorkspaceKeyboardController(
         updateBackCallback()
     }
 
-    private fun handlesBack()=visibility.active && readAllowed() && (state.mode!=WorkspaceInputMode.HIDDEN || imeVisible()==true)
+    private fun handlesBack()=visibility.active && readAllowed() && (dismissMenu!=null || state.mode!=WorkspaceInputMode.HIDDEN || imeVisible()==true)
     fun backBeforeIme(event:KeyEvent):Boolean {
         if(!handlesBack())return false
         if(event.action==KeyEvent.ACTION_UP && !event.isCanceled)handleBack()
         return true
     }
-    private fun handleBack(){state.request(false)}
+    private fun handleBack(){val dismiss=dismissMenu;if(dismiss!=null)dismiss()else state.request(false)}
     private fun updateBackCallback() {
         if(Build.VERSION.SDK_INT<33)return
         val dispatcher=window?.onBackInvokedDispatcher?:return
@@ -174,6 +174,7 @@ internal class WorkspaceKeyboardController(
         if(!attached)return
         val restorePolicy=visibility.ownsState || !state.hasObserver
         attached=false
+        dismissMenu=null
         cancelCallbacks();animations.clear()
         visibility.detach()
         updateBackCallback()
