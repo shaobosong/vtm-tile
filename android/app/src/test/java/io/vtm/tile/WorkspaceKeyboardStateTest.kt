@@ -34,4 +34,15 @@ class WorkspaceKeyboardStateTest {
         state.observe{effects.add(it)}
         assertEquals(listOf(false),effects)
     }
+
+    @Test fun explicitRetryReachesTheHostEvenWhenTheIntentDidNotChange() {
+        val state=WorkspaceKeyboardState()
+        val effects=mutableListOf<Boolean>()
+        state.observe{effects.add(it)}
+        state.request(false)
+        state.request(false)
+        assertEquals(listOf(false,false,false),effects)
+        state.hide() // Passive cleanup is still idempotent.
+        assertEquals(3,effects.size)
+    }
 }

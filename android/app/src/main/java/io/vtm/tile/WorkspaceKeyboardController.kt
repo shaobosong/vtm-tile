@@ -12,78 +12,137 @@ import android.view.inputmethod.InputMethodManager
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsAnimationCompat
 
-/** The only owner of workspace IME effects. It has no knowledge of individual dialogs. */
-internal class WorkspaceKeyboardController(private val editor:View,val state:WorkspaceKeyboardState,private val beforeBack:()->Boolean={false}) {
+/** Owns window IME effects; inset acknowledgements never substitute for the user's intent. */
+internal class WorkspaceKeyboardController(
+    private val editor:View,
+    val state:WorkspaceKeyboardState,
+    private val readAllowed:()->Boolean={true},
+    private val beforeBack:()->Boolean={false}
+) {
     private var attached=false
-    val enabled get()=attached && state.shown
-    private val imm get()=editor.context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
     private var window:Window?=null
     private var originalMode=0
-    private var unsubscribe:(()->Unit)?=null
-    private var observedVisible=false
+    private var appliedMode:Int?=null
     private var back:Any?=null
-    private val show=Runnable {
-        if(enabled && editor.isAttachedToWindow && editor.hasWindowFocus() && editor.requestFocus())
-            imm.showSoftInput(editor,0)
-    }
-    private val confirmDismissal=Runnable {
-        if(enabled && observedVisible && editor.hasWindowFocus() &&
-            ViewCompat.getRootWindowInsets(editor)?.isVisible(WindowInsetsCompat.Type.ime())==false)
-            state.hide()
-    }
+    private var pendingShow:Runnable?=null
+    private var confirmation:Runnable?=null
+    private val animations=mutableSetOf<WindowInsetsAnimationCompat>()
+    private val imm get()=editor.context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+    private val visibility=KeyboardVisibility(state,::imeVisible,::applyState)
+    val enabled get()=visibility.enabled
+
+    private fun imeVisible()=ViewCompat.getRootWindowInsets(editor)?.isVisible(WindowInsetsCompat.Type.ime())
+
     fun attach() {
         if(attached)return
         attached=true
         window=findActivity(editor.context)?.window
         originalMode=window?.attributes?.softInputMode?:0
-        ViewCompat.setOnApplyWindowInsetsListener(editor) {_,insets ->
-            val visible=(ViewCompat.getRootWindowInsets(editor)?:insets).isVisible(WindowInsetsCompat.Type.ime())
-            if(editor.hasWindowFocus()) {
-                if(visible && !state.shown)imm.hideSoftInputFromWindow(editor.windowToken,0)
-                // A completed dismissal while this window owns input is a user/system close.
-                // Transient disappearance while another window owns input is not a close.
-                editor.removeCallbacks(confirmDismissal)
-                if(!visible && observedVisible && state.shown)editor.post(confirmDismissal)
-                if(visible)observedVisible=state.shown
-            }
+        ViewCompat.setOnApplyWindowInsetsListener(editor) {_,insets->
+            visibility.observe((ViewCompat.getRootWindowInsets(editor)?:insets).isVisible(WindowInsetsCompat.Type.ime()),false)
+            confirmVisibility()
             insets
         }
-        unsubscribe=state.observe {applyState()}
+        ViewCompat.setWindowInsetsAnimationCallback(editor,object:WindowInsetsAnimationCompat.Callback(WindowInsetsAnimationCompat.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+            override fun onPrepare(animation:WindowInsetsAnimationCompat) {
+                if(animation.typeMask and WindowInsetsCompat.Type.ime()!=0)animations.add(animation)
+            }
+            override fun onProgress(insets:WindowInsetsCompat,runningAnimations:MutableList<WindowInsetsAnimationCompat>):WindowInsetsCompat {
+                visibility.observe(insets.isVisible(WindowInsetsCompat.Type.ime()),false)
+                return insets
+            }
+            override fun onEnd(animation:WindowInsetsAnimationCompat) {
+                animations.remove(animation)
+                confirmVisibility()
+            }
+        })
+        visibility.attach(editor.hasWindowFocus(),readAllowed())
+        updateBackCallback()
     }
-    private fun applyState() {
-        if(!attached)return
-        editor.removeCallbacks(show)
-        editor.removeCallbacks(confirmDismissal)
-        val mode=if(state.shown)LayoutParams.SOFT_INPUT_STATE_UNCHANGED else LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
-        window?.setSoftInputMode((originalMode and LayoutParams.SOFT_INPUT_MASK_STATE.inv()) or mode)
-        // Re-evaluate the editor gate before issuing an IME request.
-        imm.restartInput(editor)
-        if(state.shown) {
-            if(editor.hasWindowFocus()) {editor.requestFocus();editor.post(show)}
+
+    fun toggle() {
+        interactionChanged()
+        visibility.toggle()
+        updateBackCallback()
+    }
+
+    fun interactionChanged() {
+        visibility.interactionChanged(readAllowed())
+        updateBackCallback()
+    }
+
+    private fun cancelCallbacks() {
+        pendingShow?.let {editor.removeCallbacks(it)};pendingShow=null
+        confirmation?.let {editor.removeCallbacks(it)};confirmation=null
+    }
+
+    private fun applyState(show:Boolean,generation:Long) {
+        cancelCallbacks()
+        val host=window?:return
+        if(!editor.isAttachedToWindow || !editor.hasWindowFocus())return
+        val mode=if(show)LayoutParams.SOFT_INPUT_STATE_UNCHANGED else LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
+        appliedMode=(originalMode and LayoutParams.SOFT_INPUT_MASK_STATE.inv()) or mode
+        host.setSoftInputMode(appliedMode!!)
+        val controller=WindowCompat.getInsetsController(host,editor)
+        if(show) {
+            // Enable the editor and establish its input connection before scheduling the IME.
+            if(editor.requestFocus()) {
+                imm.restartInput(editor)
+                val request=Runnable {
+                    if(visibility.isCurrent(generation,true) && editor.isAttachedToWindow && editor.hasWindowFocus()) {
+                        controller.show(WindowInsetsCompat.Type.ime())
+                        confirmVisibility()
+                    }
+                }
+                pendingShow=request
+                editor.post(request)
+            }
         } else {
-            observedVisible=false
-            imm.hideSoftInputFromWindow(editor.windowToken,0)
+            // Submit the window hide before restartInput removes the editor's input connection.
+            controller.hide(WindowInsetsCompat.Type.ime())
+            imm.restartInput(editor)
+            confirmVisibility()
         }
         updateBackCallback()
     }
-    fun focusChanged(focused:Boolean) {
-        observedVisible=false
-        editor.removeCallbacks(show)
-        editor.removeCallbacks(confirmDismissal)
-        if(focused)applyState() else updateBackCallback()
+
+    private fun confirmVisibility() {
+        confirmation?.let {editor.removeCallbacks(it)};confirmation=null
+        if(!visibility.active || animations.isNotEmpty())return
+        val generation=visibility.generation
+        val confirm=Runnable {
+            if(visibility.active && visibility.generation==generation && editor.hasWindowFocus() && animations.isEmpty()) {
+                imeVisible()?.let {visibility.observe(it,true)}
+                updateBackCallback()
+            }
+        }
+        confirmation=confirm
+        editor.post(confirm)
     }
+
+    fun focusChanged(focused:Boolean) {
+        cancelCallbacks()
+        animations.clear()
+        visibility.interactionChanged(readAllowed())
+        visibility.focusChanged(focused)
+        updateBackCallback()
+    }
+
+    private fun handlesBack()=visibility.active && readAllowed() && (state.shown || imeVisible()==true)
     fun backBeforeIme(event:KeyEvent):Boolean {
-        if(!enabled)return false
+        if(!handlesBack())return false
         if(event.action==KeyEvent.ACTION_UP && !event.isCanceled)handleBack()
         return true
     }
-    private fun handleBack(){if(!beforeBack())state.hide()}
+    private fun handleBack(){if(!beforeBack())state.request(false)}
     private fun updateBackCallback() {
         if(Build.VERSION.SDK_INT<33)return
         val dispatcher=window?.onBackInvokedDispatcher?:return
-        val needed=enabled && editor.hasWindowFocus()
+        val needed=handlesBack() && editor.hasWindowFocus()
         if(needed && back==null) {
             val callback=OnBackInvokedCallback {handleBack()}
             back=callback
@@ -93,18 +152,20 @@ internal class WorkspaceKeyboardController(private val editor:View,val state:Wor
             back=null
         }
     }
+
     fun detach() {
         if(!attached)return
+        val restorePolicy=visibility.ownsState || !state.hasObserver
         attached=false
-        editor.removeCallbacks(show)
-        editor.removeCallbacks(confirmDismissal)
-        unsubscribe?.invoke();unsubscribe=null
+        cancelCallbacks();animations.clear()
+        visibility.detach()
         updateBackCallback()
         ViewCompat.setOnApplyWindowInsetsListener(editor,null)
-        window?.setSoftInputMode(originalMode)
-        window=null
-        observedVisible=false
+        ViewCompat.setWindowInsetsAnimationCallback(editor,null)
+        if(restorePolicy && window?.attributes?.softInputMode==appliedMode)window?.setSoftInputMode(originalMode)
+        window=null;appliedMode=null
     }
+
     private fun findActivity(context:Context):Activity? {
         var current=context
         while(current is ContextWrapper) {

@@ -29,6 +29,8 @@ object Workspace {
     var keyboardState=WorkspaceKeyboardState()
     internal var attempt by mutableStateOf(ConnectionAttempt())
     internal var owner:ConnectionService?=null
+    internal var taskId:Int?=null
+        private set
     fun connect(context:Context,profile:LocalProfile) {
         if(busy || owner!=null)return
         stage=ConnectionStage.CONNECTING
@@ -39,13 +41,38 @@ object Workspace {
         catch(e:Exception){pending=null;busy=false;attempt=attempt.finish(attempt.generation,"启动失败：${e.message}");status=attempt.reason.orEmpty()}
     }
     fun disconnect(context:Context) {
+        val service=owner
+        clearSession()
+        if(service!=null)service.disconnect()
+        else context.stopService(Intent(context,ConnectionService::class.java))
+    }
+    /** A new task must not revive a completed workspace from the cached process. */
+    internal fun freshTask() {
+        if(owner==null && pending==null)clearSession()
+    }
+    internal fun enterTask(id:Int,restored:Boolean) {
+        if(taskId!=null && taskId!=id) {
+            clearSession()
+            owner?.disconnect()
+        }
+        taskId=id
+        if(!restored)freshTask()
+    }
+    internal fun removeTask(id:Int) {
+        if(taskId!=id)return
+        taskId=null
+        clearSession()
+        owner?.disconnect()
+    }
+    internal fun clearSession() {
         hostKeyRequest?.answer(false);hostKeyRequest=null
         keyboardState.hide()
         attempt=attempt.cancel()
         pending=null
         authentication?.answer(null);authentication=null
-        connected=false;profile=null
-        if(owner!=null)owner?.disconnect() else busy=false
+        connected=false;profile=null;direct=null;local=false
+        stage=ConnectionStage.CONNECTING;status="尚未连接"
+        busy=owner!=null
     }
 }
 class ConnectionService:Service() {
@@ -53,11 +80,17 @@ class ConnectionService:Service() {
     private var direct: DirectVtConnection? = null
     private var intentional = false
     private var generation = 0L
-    private var destroyed = false
+    private var stopping = false
     private var failureReason: String? = null
+    private var workspaceTaskId:Int?=null
     private val main = Handler(Looper.getMainLooper())
-    private fun current() = Workspace.owner === this && Workspace.attempt.generation == generation
+    private val cleanup=ConnectionCleanup {close->
+        Thread(close,"connection-cleanup").apply {isDaemon=true;start()}
+    }
+    private fun ownsAttempt() = Workspace.owner === this && Workspace.attempt.generation == generation
+    private fun current() = ownsAttempt() && !stopping && failureReason==null
     private fun clearPrompts() {
+        if(Workspace.owner!==this)return
         Workspace.authentication?.answer(null)
         Workspace.authentication = null
         Workspace.hostKeyRequest?.answer(false)
@@ -71,6 +104,7 @@ class ConnectionService:Service() {
     override fun onCreate() {
         super.onCreate()
         Workspace.owner=this
+        workspaceTaskId=Workspace.taskId
         settings=WorkspaceSettingsStore(this)
         val lock=getSystemService(android.os.PowerManager::class.java)
             .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK,"vtm-tile:connection")
@@ -82,6 +116,8 @@ class ConnectionService:Service() {
     override fun onBind(i:Intent?)=null
     override fun onStartCommand(i:Intent?,flags:Int,id:Int):Int {
         if(i?.action=="disconnect"){Workspace.disconnect(this);return START_NOT_STICKY}
+        if(stopping || (Workspace.pending==null && ssh==null)){stopSelf();return START_NOT_STICKY}
+        generation=Workspace.attempt.generation
         getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("connection","工作区",NotificationManager.IMPORTANCE_LOW))
         val open=PendingIntent.getActivity(this,0,Intent(this,MainActivity::class.java),PendingIntent.FLAG_IMMUTABLE)
         val stop=PendingIntent.getService(this,1,Intent(this,ConnectionService::class.java).setAction("disconnect"),PendingIntent.FLAG_IMMUTABLE)
@@ -91,7 +127,7 @@ class ConnectionService:Service() {
         return START_NOT_STICKY
     }
     fun connectSsh(profile: LocalProfile) {
-        if (ssh != null) return
+        if (ssh != null || stopping || failureReason!=null) return
         generation = Workspace.attempt.generation
         Workspace.keyboardState = WorkspaceKeyboardState()
         try {
@@ -108,8 +144,8 @@ class ConnectionService:Service() {
                     }
                 },
                 failed = { reason -> if (current()) fail(reason) },
-                copy = { text -> getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("工作区", text)) },
-                readClipboard = { getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty() }
+                copy = { text -> if(current())getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("工作区", text)) },
+                readClipboard = { if(current())getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty() else "" }
             )
             direct = directConnection
             Workspace.direct = directConnection
@@ -138,11 +174,15 @@ class ConnectionService:Service() {
 
     fun disconnect() {
         intentional = true
-        clearPrompts()
-        Workspace.busy = true
-        ssh?.close()
-        direct?.close()
-        if (ssh == null) complete("已断开连接")
+        shutdown()
+    }
+
+    override fun onTaskRemoved(rootIntent:Intent?) {
+        if(Workspace.owner===this) {
+            val task=workspaceTaskId
+            if(task!=null)Workspace.removeTask(task) else Workspace.disconnect(this)
+        } else disconnect()
+        super.onTaskRemoved(rootIntent)
     }
 
     fun fail(reason: String) {
@@ -150,40 +190,60 @@ class ConnectionService:Service() {
         if (failureReason == null) failureReason = reason
         Workspace.status = reason
         clearPrompts()
-        ssh?.close()
-        direct?.close()
-        if (ssh == null) complete(reason)
+        val awaitingResult=ssh!=null
+        closeResources()
+        if (!awaitingResult) complete(reason)
     }
 
     private fun complete(reason: String) {
-        direct?.close()
-        direct = null
-        ssh = null
-        if (Workspace.owner !== this) return
+        if (!ownsAttempt() || stopping) return
         clearPrompts()
         Workspace.direct = null
+        Workspace.connected = false
         Workspace.keyboardState.hide()
-        keepAlive.close()
-        if (!intentional && current()) {
+        if (!intentional) {
             Workspace.attempt = Workspace.attempt.finish(generation, reason)
             Workspace.status = reason
         }
         Workspace.busy = true
-        if (destroyed) releaseOwnership() else stopSelf()
+        shutdown()
+    }
+
+    private fun closeResources() {
+        val oldSsh=ssh
+        val oldDirect=direct
+        ssh=null;direct=null
+        keepAlive.close()
+        cleanup.close(oldSsh,oldDirect)
+    }
+
+    private fun shutdown() {
+        if(stopping)return
+        stopping=true
+        clearPrompts()
+        if(Workspace.owner===this)Workspace.busy=true
+        closeResources()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
     override fun onDestroy() {
-        destroyed = true
+        stopping = true
         if (!intentional && failureReason == null) failureReason = "连接服务已停止"
         settings.preferences.unregisterOnSharedPreferenceChangeListener(settingsListener)
         clearPrompts()
-        keepAlive.close()
-        ssh?.close()
-        direct?.close()
-        if (Workspace.owner === this && !intentional && current()) {
-            Workspace.attempt = Workspace.attempt.finish(generation, "连接服务已停止")
+        closeResources()
+        if (ownsAttempt() && !intentional) {
+            Workspace.attempt = Workspace.attempt.finish(generation, failureReason ?: "连接服务已停止")
+            Workspace.status=Workspace.attempt.reason.orEmpty()
         }
-        if (ssh == null) releaseOwnership()
+        if(Workspace.owner===this) {
+            Workspace.direct=null
+            Workspace.connected=false
+            Workspace.keyboardState.hide()
+        }
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        releaseOwnership()
         super.onDestroy()
     }
 

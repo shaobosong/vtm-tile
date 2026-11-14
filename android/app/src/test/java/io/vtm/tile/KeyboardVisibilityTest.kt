@@ -1,0 +1,122 @@
+package io.vtm.tile
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class KeyboardVisibilityTest {
+    private class Host(val state:WorkspaceKeyboardState=WorkspaceKeyboardState()) {
+        var actual:Boolean?=false
+        val requests=mutableListOf<Pair<Boolean,Long>>()
+        val visibility=KeyboardVisibility(state,{actual},{show,id->requests+=show to id})
+        fun attach()=visibility.attach(true,true)
+        fun finish() {
+            actual=requests.last().first
+            visibility.observe(actual!!,true)
+        }
+    }
+
+    @Test fun droppedHideCanBeRetriedWithoutFlippingIntentBackToShown() {
+        val host=Host();host.attach()
+        host.visibility.toggle();host.finish()
+        assertTrue(host.actual!!)
+        host.visibility.toggle() // The platform drops this hide: actual stays visible.
+        assertFalse(host.state.shown)
+        assertTrue(host.actual!!)
+        val count=host.requests.size
+        host.visibility.toggle()
+        assertFalse(host.state.shown)
+        assertEquals(count+1,host.requests.size)
+        assertFalse(host.requests.last().first)
+        host.finish()
+        assertFalse(host.actual!!)
+    }
+
+    @Test fun droppedShowIsRetriedAndMissingInsetsFallBackToIntent() {
+        val host=Host();host.attach()
+        host.visibility.toggle();host.visibility.toggle()
+        assertTrue(host.state.shown)
+        assertFalse(host.actual!!)
+        assertTrue(host.requests.last().first)
+        host.actual=null
+        host.visibility.toggle()
+        assertFalse(host.state.shown)
+        assertFalse(host.requests.last().first)
+    }
+
+    @Test fun newerHideAndDetachInvalidateQueuedShow() {
+        val host=Host();host.attach()
+        host.visibility.toggle()
+        val show=host.requests.last()
+        host.state.request(false)
+        assertFalse(host.visibility.isCurrent(show.second,true))
+        val hide=host.requests.last()
+        assertTrue(host.visibility.isCurrent(hide.second,false))
+        host.visibility.detach()
+        assertFalse(host.visibility.isCurrent(hide.second,false))
+    }
+
+    @Test fun staleHiddenInsetsCannotCancelAPendingShowButSystemDismissalCan() {
+        val host=Host();host.attach()
+        host.visibility.toggle()
+        host.visibility.observe(false,true)
+        assertTrue(host.state.shown)
+        host.finish()
+        host.visibility.observe(false,false) // Animation has not finished.
+        assertTrue(host.state.shown)
+        host.actual=false
+        host.visibility.observe(false,true)
+        assertFalse(host.state.shown)
+        assertFalse(host.requests.last().first)
+    }
+
+    @Test fun blockedInteractionHidesEffectivelyAndRestoresTheUserIntent() {
+        val host=Host();host.attach()
+        host.visibility.toggle();host.finish()
+        host.visibility.interactionChanged(false)
+        assertFalse(host.visibility.enabled)
+        assertFalse(host.requests.last().first)
+        host.finish()
+        assertTrue(host.state.shown)
+        host.visibility.interactionChanged(true)
+        assertTrue(host.visibility.enabled)
+        assertTrue(host.requests.last().first)
+        host.finish()
+        assertTrue(host.actual!!)
+    }
+
+    @Test fun focusRecoveryAppliesIntentWithoutIssuingCommandsIntoAnotherWindow() {
+        val host=Host();host.attach()
+        host.visibility.toggle();host.finish()
+        host.visibility.focusChanged(false)
+        val count=host.requests.size
+        host.state.request(false)
+        assertEquals(count,host.requests.size)
+        host.visibility.focusChanged(true)
+        assertFalse(host.requests.last().first)
+    }
+
+    @Test fun menuToggleUsesVisibilityBeforeThePopupTemporarilyHidesIme() {
+        val host=Host();host.attach()
+        host.visibility.toggle();host.finish()
+        host.actual=false // Popup activation hides the IME before the focus callback arrives.
+        host.visibility.focusChanged(false)
+        host.visibility.toggle()
+        assertFalse(host.state.shown)
+        host.visibility.focusChanged(true)
+        assertFalse(host.requests.last().first)
+        host.finish()
+        assertFalse(host.actual!!)
+    }
+
+    @Test fun replacementHostOwnsEffectsAndOldDetachCannotUnsubscribeIt() {
+        val state=WorkspaceKeyboardState()
+        val old=Host(state);old.attach();old.visibility.toggle()
+        val queued=old.requests.last()
+        val fresh=Host(state);fresh.attach()
+        assertFalse(old.visibility.isCurrent(queued.second,true))
+        old.visibility.detach()
+        state.request(false)
+        assertFalse(fresh.requests.last().first)
+        assertTrue(fresh.visibility.ownsState)
+    }
+}

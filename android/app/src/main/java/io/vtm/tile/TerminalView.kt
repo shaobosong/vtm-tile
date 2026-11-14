@@ -9,7 +9,10 @@ import com.termux.terminal.TerminalSession
 import com.termux.view.TerminalView as TermuxView
 
 /** Adapts Termux input and painting to authentication and DirectVT workspace screens. */
-class TerminalView(context:Context,val keyboardState:WorkspaceKeyboardState=WorkspaceKeyboardState()):FrameLayout(context) {
+class TerminalView internal constructor(context:Context,val keyboardState:WorkspaceKeyboardState,
+    private val workspaceReady:()->Boolean):FrameLayout(context) {
+    constructor(context:Context,keyboardState:WorkspaceKeyboardState=WorkspaceKeyboardState()):this(context,keyboardState,
+        {Workspace.direct?.screen!=null && Workspace.attempt.phase==ConnectionPhase.RUNNING})
     val terminal=TermuxView(context,null)
     private val backdrop=ImageView(context).apply{scaleType=ImageView.ScaleType.CENTER_CROP;setBackgroundColor(android.graphics.Color.BLACK);visibility=GONE}
     private val imageShade=android.view.View(context).apply{setBackgroundColor(android.graphics.Color.BLACK);visibility=GONE;importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_NO}
@@ -22,7 +25,7 @@ class TerminalView(context:Context,val keyboardState:WorkspaceKeyboardState=Work
     private var font=settingsStore.load().font
     private val fonts=WorkspaceFonts(context)
     private var appliedFamily:List<String>?=null
-    private val keyboard=WorkspaceKeyboardController(terminal,keyboardState){beforeKeyboardBack?.invoke()==true}
+    private val keyboard=WorkspaceKeyboardController(terminal,keyboardState,readAllowed={inputEnabled},beforeBack={beforeKeyboardBack?.invoke()==true})
     private val trackpad=TrackpadController(terminal,{invalidate()},{setFontSize(font*it)})
     fun setInputMode(mode:TerminalInputMode,fit:Boolean,settings:TrackpadSettings=TrackpadSettings()) { trackpad.configure(mode,fit,settings) }
     init {
@@ -201,15 +204,15 @@ class TerminalView(context:Context,val keyboardState:WorkspaceKeyboardState=Work
     }
     private var interactionAllowed=true
     fun setInteractionAllowed(allowed:Boolean) {
-        if(interactionAllowed==allowed)return
+        if(interactionAllowed==allowed){keyboard.interactionChanged();return}
+        interactionAllowed=allowed
         if(!allowed){
             trackpad.cancel()
             terminal.cancelGestureDrag()
             terminal.stopTextSelectionMode(true)
             directAccent=0;directPressedText.clear();modifierState?.clear()
-            keyboardState.hide()
         }
-        interactionAllowed=allowed
+        keyboard.interactionChanged()
     }
     override fun dispatchTouchEvent(event:android.view.MotionEvent):Boolean {
         if(!interactionAllowed)return true
@@ -238,7 +241,7 @@ class TerminalView(context:Context,val keyboardState:WorkspaceKeyboardState=Work
         if(visibility!=VISIBLE)trackpad.cancel()
     }
     override fun dispatchKeyEvent(event:KeyEvent):Boolean = if(!interactionAllowed)true else super.dispatchKeyEvent(event)
-    private val inputEnabled get() = interactionAllowed && Workspace.direct?.screen != null && Workspace.attempt.phase == ConnectionPhase.RUNNING
+    private val inputEnabled get() = interactionAllowed && workspaceReady()
     fun paste(text: String) { if (inputEnabled) Workspace.direct?.paste(text) }
     fun text(s:String) { if(!inputEnabled)return;val value=if(modifierState?.shift in 1..2)shiftedAscii(s) else s;value.codePoints().forEach {terminal.inputCodePoint(it,false,false)};modifierState?.consume() }
     fun special(vk:Int,id:Int,s:String="") {
@@ -254,7 +257,7 @@ class TerminalView(context:Context,val keyboardState:WorkspaceKeyboardState=Work
         terminal.onKeyDown(code,KeyEvent(KeyEvent.ACTION_DOWN,code))
         terminal.onKeyUp(code,KeyEvent(KeyEvent.ACTION_UP,code));modifierState?.consume()
     }
-    fun toggleKeyboard(){if(inputEnabled)keyboardState.toggle()}
+    fun toggleKeyboard(){if(inputEnabled)keyboard.toggle()}
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         trackpad.attach()

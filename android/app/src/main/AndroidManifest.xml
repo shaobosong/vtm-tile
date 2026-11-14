@@ -8,7 +8,8 @@
         <activity android:name=".MainActivity" android:exported="true" android:enableOnBackInvokedCallback="true" android:windowSoftInputMode="adjustResize">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
         </activity>
-        <service android:name=".ConnectionService" android:exported="false" android:foregroundServiceType="specialUse">
+        <!-- Task removal is handled explicitly by onTaskRemoved, including workspace reset. -->
+        <service android:name=".ConnectionService" android:exported="false" android:stopWithTask="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User initiated interactive local or SSH DirectVT workspace"/>
         </service>
     </application>

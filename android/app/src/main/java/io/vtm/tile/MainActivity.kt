@@ -3,6 +3,7 @@ package io.vtm.tile
 import android.os.Bundle
 import android.content.Intent
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
@@ -21,8 +22,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 class MainActivity:ComponentActivity() {
+    private var workspaceTaskId=-1
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
+        workspaceTaskId=taskId
+        Workspace.enterTask(workspaceTaskId,savedInstanceState!=null)
         if(android.os.Build.VERSION.SDK_INT>=33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),1)
         WorkspaceFonts(this).prune(WorkspaceSettingsStore(this).load().fontIds)
         TrackpadCursorImages(this).prune(WorkspaceSettingsStore(this).load().trackpad.retainedImages)
@@ -46,9 +50,15 @@ class MainActivity:ComponentActivity() {
             }
         }
     }
+    override fun onDestroy() {
+        if(isFinishing && !isChangingConfigurations)Workspace.removeTask(workspaceTaskId)
+        super.onDestroy()
+    }
     @Composable private fun App(settings:WorkspaceSettingsValue,store:WorkspaceSettingsStore) {
         var showSettings by remember{mutableStateOf(false)}
         var showDetails by remember{mutableStateOf(false)}
+        // Child editors, menus, dialogs and the IME retain their own higher-priority handlers.
+        BackHandler(enabled=!showSettings && !showDetails) {moveTaskToBack(true)}
         val keyLayout=settings.layout
         val localStore=remember {
             val store=LocalProfileStore(java.io.File(filesDir,"local-profiles"))

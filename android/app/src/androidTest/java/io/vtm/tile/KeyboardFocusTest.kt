@@ -46,7 +46,7 @@ class KeyboardFocusTest {
     private val workspaceActive=mutableStateOf(true)
     private val dialog=mutableStateOf("")
 
-    private fun mount(includeKeyboardShortcut:Boolean=true) {
+    private fun mount(includeKeyboardShortcut:Boolean=true,workspaceReady:()->Boolean={true}) {
         compose.setContent {
             MaterialTheme {
                 Column(Modifier.fillMaxSize()) {
@@ -56,12 +56,12 @@ class KeyboardFocusTest {
                     if(workspaceActive.value) AndroidView(factory={context ->
                         LinearLayout(context).apply {
                             orientation=LinearLayout.VERTICAL
-                            view=TerminalView(context)
+                            view=TerminalView(context,WorkspaceKeyboardState(),workspaceReady)
                             otherInput=EditText(context)
                             addView(view,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,0,1f))
                             addView(otherInput,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT))
                         }
-                    },modifier=Modifier.weight(1f).fillMaxWidth())
+                    },update={view.setInteractionAllowed(dialog.value.isEmpty())},modifier=Modifier.weight(1f).fillMaxWidth())
                     val layout=KeyLayout().let {if(includeKeyboardShortcut)it else it.copy(rows=it.rows.map{row->row.filter{key->key!="keyboard"}})}
                     ShortcutBar(layout,Modifiers(),onKey={if(it.id=="keyboard")view.toggleKeyboard()},onDismissHandlerChanged={view.beforeKeyboardBack=it})
                 }
@@ -284,6 +284,78 @@ class KeyboardFocusTest {
                 (view.context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
                     .hideSoftInputFromWindow(view.windowToken,0)
             }
+        }
+    }
+
+    @Test fun interactionGatePreservesIntentAndRestoresAWorkingInputConnection() {
+        mount()
+        requireSoftwareImeAndHide()
+        try {
+            compose.onNodeWithContentDescription("键盘").performClick()
+            compose.waitUntil(5000){imeVisible()}
+            compose.runOnIdle {
+                view.setInteractionAllowed(false)
+                assertTrue(view.keyboardState.shown)
+                assertNull(view.terminal.onCreateInputConnection(EditorInfo()))
+            }
+            compose.waitUntil(5000){!imeVisible()}
+            compose.runOnIdle {
+                view.setInteractionAllowed(true)
+                assertTrue(view.keyboardState.shown)
+                assertNotNull(view.terminal.onCreateInputConnection(EditorInfo()))
+            }
+            compose.waitUntil(5000){imeVisible()}
+            compose.onNodeWithContentDescription("键盘").performClick()
+            compose.waitUntil(5000){!imeVisible()}
+            compose.runOnIdle {assertFalse(view.keyboardState.shown)}
+        } finally {compose.runOnIdle {view.keyboardState.hide()}}
+    }
+
+    @Test fun hideBeforeQueuedShowPreventsTheOldRequestFromReopeningIme() {
+        mount()
+        requireSoftwareImeAndHide()
+        compose.runOnIdle {
+            view.toggleKeyboard()
+            assertTrue(view.keyboardState.shown)
+            view.keyboardState.request(false)
+            assertNull(view.terminal.onCreateInputConnection(EditorInfo()))
+        }
+        assertImeRemains(false)
+        compose.runOnIdle {assertFalse(view.keyboardState.shown)}
+    }
+
+    @Test fun shortcutAndMenuCanAlternateWithoutSharingAStaleToggle() {
+        mount()
+        requireSoftwareImeAndHide()
+        fun menuToggle() {
+            compose.onNodeWithContentDescription("更多操作").performClick()
+            compose.onNodeWithText("切换键盘").performClick()
+        }
+        try {
+            repeat(3) {
+                compose.onNodeWithContentDescription("键盘").performClick()
+                compose.waitUntil(5000){imeVisible()}
+                menuToggle()
+                compose.waitUntil(5000){!imeVisible()}
+                compose.runOnIdle {assertFalse(view.keyboardState.shown)}
+                menuToggle()
+                compose.waitUntil(5000){imeVisible()}
+                compose.onNodeWithContentDescription("键盘").performClick()
+                compose.waitUntil(5000){!imeVisible()}
+                compose.runOnIdle {assertFalse(view.keyboardState.shown)}
+            }
+        } finally {compose.runOnIdle {view.keyboardState.hide()}}
+    }
+
+    @Test fun unreadyWorkspaceCannotEnableAnImeConnection() {
+        mount(workspaceReady={false})
+        compose.runOnIdle {
+            view.toggleKeyboard()
+            assertFalse(view.keyboardState.shown)
+            view.keyboardState.request(true)
+            assertFalse(view.terminal.onCheckIsTextEditor())
+            assertNull(view.terminal.onCreateInputConnection(EditorInfo()))
+            view.keyboardState.hide()
         }
     }
 }
