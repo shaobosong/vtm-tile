@@ -11,6 +11,7 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.LinearLayout
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,6 +21,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -45,10 +47,14 @@ class KeyboardFocusTest {
     private lateinit var otherInput:EditText
     private val workspaceActive=mutableStateOf(true)
     private val dialog=mutableStateOf("")
+    private val keyboardState=WorkspaceKeyboardState()
+    private val modifiers=Modifiers()
 
     private fun mount(includeKeyboardShortcut:Boolean=true,workspaceReady:()->Boolean={true}) {
         compose.setContent {
             MaterialTheme {
+                BoxWithConstraints(Modifier.fillMaxSize()) {
+                val available=(maxHeight-48.dp-81.dp).coerceAtLeast(0.dp)
                 Column(Modifier.fillMaxSize()) {
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End) {
                         WorkspaceActionsMenu(onToggleKeyboard={view.toggleKeyboard()},onPaste={},onSettings={dialog.value="settings"},onDetails={dialog.value="details"},onDisconnect={})
@@ -56,15 +62,16 @@ class KeyboardFocusTest {
                     if(workspaceActive.value) AndroidView(factory={context ->
                         LinearLayout(context).apply {
                             orientation=LinearLayout.VERTICAL
-                            view=TerminalView(context,WorkspaceKeyboardState(),workspaceReady)
+                            view=TerminalView(context,keyboardState,workspaceReady).also{it.modifierState=modifiers}
                             otherInput=EditText(context)
                             addView(view,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,0,1f))
                             addView(otherInput,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT))
                         }
                     },update={view.setInteractionAllowed(dialog.value.isEmpty())},modifier=Modifier.weight(1f).fillMaxWidth())
                     val layout=KeyLayout().let {if(includeKeyboardShortcut)it else it.copy(rows=it.rows.map{row->row.filter{key->key!="keyboard"}})}
-                    ShortcutBar(layout,Modifiers(),onKey={if(it.id=="keyboard")view.toggleKeyboard()},onDismissHandlerChanged={view.beforeKeyboardBack=it})
-                }
+                    ShortcutBar(layout,modifiers,onKey={if(it.id=="keyboard")view.toggleKeyboard()},keyboardPanelActive=keyboardState.mode==WorkspaceInputMode.VTM,onKeyboardHold={view.showVtmKeys()})
+                    WorkspaceInputDock(keyboardState,available,workspaceActive.value,dialog.value.isEmpty(),modifiers,10,{if(it.id=="keyboard")view.toggleKeyboard()})
+                }}
                 when(dialog.value) {
                     "details"->AlertDialog(onDismissRequest={dialog.value=""},title={Text("连接详情")},text={Text("test@example.test")},confirmButton={TextButton(onClick={dialog.value=""}){Text("完成")}})
                     "settings"->WorkspaceSettings(WorkspaceSettingsValue(),{},onDismiss={dialog.value=""})
@@ -93,26 +100,32 @@ class KeyboardFocusTest {
         ViewCompat.getRootWindowInsets(view)?.isVisible(WindowInsetsCompat.Type.ime())==true
     }
 
-    @Test fun palettePreservesImeAndFirstBackDismissesOnlyThePalette() {
+    @Test fun vtmReplacesImeAndBackHidesItWhileTheMenuRestoresIme() {
         mount()
         requireSoftwareImeAndHide()
         try {
             for(shown in listOf(false,true)) {
                 if(shown){compose.onNodeWithContentDescription("键盘").performClick();compose.waitUntil(5000){imeVisible()}}
                 compose.onNodeWithContentDescription("键盘").performTouchInput{longClick()}
-                compose.onNodeWithTag("shortcut-palette").assertIsDisplayed()
-                assertImeRemains(shown)
+                compose.waitUntil(5000){!imeVisible()}
+                compose.onNodeWithTag("vtm-key-panel").assertIsDisplayed()
                 compose.runOnIdle {
                     assertTrue(view.terminal.hasWindowFocus())
-                    assertEquals(shown,view.keyboardState.shown)
-                    if(shown) {
-                        assertNotNull(view.terminal.onCreateInputConnection(EditorInfo()))
-                        view.terminal.onKeyPreIme(KeyEvent.KEYCODE_BACK,KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_BACK))
-                        view.terminal.onKeyPreIme(KeyEvent.KEYCODE_BACK,KeyEvent(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_BACK))
-                    } else compose.activity.onBackPressedDispatcher.onBackPressed()
+                    assertEquals(WorkspaceInputMode.VTM,view.keyboardState.mode)
+                    assertNull(view.terminal.onCreateInputConnection(EditorInfo()))
+                    view.terminal.onKeyPreIme(KeyEvent.KEYCODE_BACK,KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_BACK))
+                    view.terminal.onKeyPreIme(KeyEvent.KEYCODE_BACK,KeyEvent(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_BACK))
                 }
-                compose.onNodeWithTag("shortcut-palette").assertDoesNotExist()
-                assertImeRemains(shown)
+                compose.onNodeWithTag("vtm-key-panel").assertDoesNotExist()
+                assertImeRemains(false)
+                compose.onNodeWithContentDescription("键盘").performTouchInput{longClick()}
+                compose.onNodeWithContentDescription("更多操作").performClick()
+                compose.onNodeWithText("切换键盘").performClick()
+                compose.waitUntil(5000){imeVisible()}
+                compose.onNodeWithTag("vtm-key-panel").assertDoesNotExist()
+                compose.runOnIdle{assertEquals(WorkspaceInputMode.IME,keyboardState.mode)}
+                compose.onNodeWithContentDescription("键盘").performClick()
+                compose.waitUntil(5000){!imeVisible()}
             }
             compose.runOnIdle {
                 view.terminal.onKeyPreIme(KeyEvent.KEYCODE_BACK,KeyEvent(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_BACK))

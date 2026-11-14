@@ -5,7 +5,7 @@ import org.json.JSONObject
 
 data class Shortcut(val id:String,val label:String,val vk:Int=0,val keyId:Int=0,val text:String="")
 object ShortcutKeys {
-    // Shared picker/palette order: US keyboard rows, with matching brackets adjacent.
+    // Stable catalogue order; the keyboard deck owns its separate spatial layout.
     val all=buildList {
         fun symbols(chars:String) {chars.forEach {c->
             val id=when(c){'/'->"slash";'-'->"minus";'|'->"pipe";else->"symbol-${c.code}"}
@@ -14,15 +14,14 @@ object ShortcutKeys {
         add(Shortcut("esc","Esc",27,18,"\u001b"))
         addAll((1..12).map{Shortcut("f$it","F$it",111+it,106+it*2)})
         symbols("`~!@#\$%^&*()-_=+")
-        add(Shortcut("backspace","⌫",8,22,"\b"))
         add(Shortcut("tab","Tab",9,24,"\t"))
         symbols("[]{}\\|")
         symbols(";:'\"")
         add(Shortcut("enter","Enter",13,36,"\r"))
         add(Shortcut("shift","Shift"))
         symbols(",.<>/?")
-        add(Shortcut("ctrl","Ctrl"));add(Shortcut("alt","Alt"));add(Shortcut("space","␠",text=" "))
-        add(Shortcut("home","Home",36,44));add(Shortcut("page_up","PgUp",33,38))
+        add(Shortcut("ctrl","Ctrl"));add(Shortcut("alt","Alt"))
+        add(Shortcut("insert","Ins",45,74));add(Shortcut("home","Home",36,44));add(Shortcut("page_up","PgUp",33,38))
         add(Shortcut("delete","⌦",46,76));add(Shortcut("end","End",35,42));add(Shortcut("page_down","PgDn",34,40))
         add(Shortcut("up","↑",38,48));add(Shortcut("left","←",37,46));add(Shortcut("down","↓",40,52));add(Shortcut("right","→",39,50))
         add(Shortcut("disconnect","断开"));add(Shortcut("paste","粘贴"));add(Shortcut("trackpad","触摸板"));add(Shortcut("keyboard","键盘"))

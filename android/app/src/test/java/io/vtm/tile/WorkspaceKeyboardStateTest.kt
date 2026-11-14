@@ -4,6 +4,30 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WorkspaceKeyboardStateTest {
+    @Test fun vtmAndImeAreMutuallyExclusiveAndExplicitOpenAlwaysLeavesVtm() {
+        val state=WorkspaceKeyboardState()
+        state.showVtm();assertEquals(WorkspaceInputMode.VTM,state.mode);assertFalse(state.shown)
+        state.showVtm();assertEquals(WorkspaceInputMode.VTM,state.mode)
+        state.toggle();assertEquals(WorkspaceInputMode.IME,state.mode);assertTrue(state.shown)
+        state.showVtm();state.request(true);assertEquals(WorkspaceInputMode.IME,state.mode)
+        state.showVtm();state.hide();assertEquals(WorkspaceInputMode.HIDDEN,state.mode)
+    }
+    @Test fun sameImeProjectionStillNotifiesTheHostWhenVtmIsRequested() {
+        val state=WorkspaceKeyboardState();val events=mutableListOf<Boolean>()
+        state.observe{events.add(it)}
+        state.showVtm()
+        assertEquals(listOf(false,false),events)
+    }
+    @Test fun windowSpecificImeHeightsAndHandoffStaySessionOwned() {
+        val state=WorkspaceKeyboardState()
+        state.recordImeHeight(360,800,300)
+        assertEquals(300,state.imeHeight(360,800));assertNull(state.imeHeight(800,360))
+        state.recordPanelHeight(280);state.showVtm();state.request(true)
+        assertEquals(280,state.imeTransitionHeight)
+        state.finishImeTransition();assertEquals(0,state.imeTransitionHeight)
+        state.showVtm();state.request(true);state.hide();assertEquals(0,state.imeTransitionHeight)
+        assertEquals(WorkspaceInputMode.HIDDEN,WorkspaceKeyboardState().mode)
+    }
     @Test fun rapidTogglesAndUserDismissalHaveOneSourceOfTruth() {
         val state=WorkspaceKeyboardState()
         val effects=mutableListOf<Boolean>()

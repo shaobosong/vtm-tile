@@ -17,15 +17,17 @@ class TrackpadShortcutTest {
     @get:Rule val compose = createComposeRule()
     private fun state(value: String) = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, value)
 
-    @Test fun menuBarAndPaletteShareModeAndLongPressTogglesOnlyOnce() {
+    @Test fun menuBarAndDockedPanelShareModeAndLongPressTogglesOnlyOnce() {
         var mode by mutableStateOf(TerminalInputMode.DIRECT)
         var toggles = 0
+        val keyboard=WorkspaceKeyboardState()
         fun toggle() { toggles++; mode = mode.toggled() }
         compose.setContent { MaterialTheme { Column(Modifier.width(320.dp)) {
             WorkspaceActionsMenu(onToggleKeyboard={},onPaste={},onSettings={},onDetails={},onDisconnect={},
                 trackpadEnabled=mode==TerminalInputMode.TRACKPAD,onToggleTrackpad={toggle()})
             ShortcutBar(KeyLayout(rows=listOf(listOf("trackpad","keyboard"))),remember{Modifiers()},
-                onKey={if(it.id=="trackpad")toggle()},trackpadEnabled=mode==TerminalInputMode.TRACKPAD)
+                onKey={if(it.id=="trackpad")toggle()},trackpadEnabled=mode==TerminalInputMode.TRACKPAD,onKeyboardHold={keyboard.showVtm()})
+            WorkspaceInputDock(keyboard,400.dp,true,true,remember{Modifiers()},10,{if(it.id=="trackpad")toggle()},trackpadEnabled=mode==TerminalInputMode.TRACKPAD)
         } } }
         compose.onNodeWithContentDescription("切换触摸板模式").assert(state("已关闭"))
         compose.onNodeWithContentDescription("更多操作").performClick()
@@ -34,11 +36,11 @@ class TrackpadShortcutTest {
         compose.onNodeWithContentDescription("切换触摸板模式").performTouchInput { longClick(durationMillis=1500) }
         compose.runOnIdle { assertEquals(2,toggles);assertEquals(TerminalInputMode.DIRECT,mode) }
         compose.onNodeWithContentDescription("键盘").performTouchInput { longClick() }
-        compose.onNodeWithTag("palette-grid").performScrollToNode(hasContentDescription("切换触摸板模式"))
-        val paletteKey=compose.onNode(hasContentDescription("切换触摸板模式") and hasAnyAncestor(hasTestTag("shortcut-palette")))
-        paletteKey.assert(state("已关闭")).performClick().assert(state("已开启"))
+        compose.onNodeWithTag("vtm-key-grid").performScrollToNode(hasContentDescription("切换触摸板模式"))
+        val panelKey=compose.onNode(hasContentDescription("切换触摸板模式") and hasAnyAncestor(hasTestTag("vtm-key-panel")))
+        panelKey.assert(state("已关闭")).performClick().assert(state("已开启"))
         compose.runOnIdle { assertEquals(3,toggles) }
-        compose.onNode(hasContentDescription("切换触摸板模式") and !hasAnyAncestor(hasTestTag("shortcut-palette"))).assert(state("已开启"))
+        compose.onNode(hasContentDescription("切换触摸板模式") and !hasAnyAncestor(hasTestTag("vtm-key-panel"))).assert(state("已开启"))
     }
 
     @Test fun previewToggleStaysLocal() {

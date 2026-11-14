@@ -7,6 +7,31 @@ import kotlinx.coroutines.test.*
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SettingsHistoryTest {
+    @Test fun batchAdditionsKeepSelectionOrderAndUndoAsOneStep() {
+        val saved=WorkspaceSettingsValue(layout=KeyLayout(rows=listOf(listOf("esc","ctrl"))))
+        val history=SettingsDraftHistory(saved)
+        val row=history.current.editor.rows.single().id
+        history.edit{snapshot->snapshot.copy(editor=listOf("ctrl","disconnect","insert").fold(snapshot.editor){layout,id->layout.add(row,id)})}
+        assertEquals(listOf("esc","ctrl","ctrl","disconnect","insert"),history.current.value.layout.rows.single())
+        val identities=history.current.editor.rows.single().keys.map{it.id}
+        assertEquals(5,identities.toSet().size)
+        assertEquals(listOf("esc","ctrl"),saved.layout.rows.single())
+        history.undo()
+        assertEquals(listOf("esc","ctrl"),history.current.value.layout.rows.single());assertFalse(history.canUndo)
+        history.redo()
+        assertEquals(identities,history.current.editor.rows.single().keys.map{it.id})
+        assertEquals(listOf("esc","ctrl"),SettingsDraftHistory(saved).finish().layout.rows.single())
+        assertEquals(listOf("esc","ctrl","ctrl","disconnect","insert"),history.finish().layout.rows.single())
+    }
+    @Test fun confirmingTheCurrentReplacementDoesNotCreateAnUndoStep() {
+        val saved=WorkspaceSettingsValue(layout=KeyLayout(rows=listOf(listOf("esc","tab"))))
+        val history=SettingsDraftHistory(saved)
+        val entry=history.current.editor.rows.single().keys.first()
+        history.edit{it.copy(editor=it.editor.replace(entry.id,"esc"))}
+        assertFalse(history.canUndo)
+        assertEquals(saved,history.finish())
+        assertEquals(entry,history.current.editor.rows.single().keys.first())
+    }
     @Test fun inputModeIsAnUndoableDraftAndUnknownStoredValuesRemainDirect() {
         val saved=WorkspaceSettingsValue(terminalGestureDrag=true)
         val h=SettingsDraftHistory(saved)
@@ -90,7 +115,7 @@ class SettingsHistoryTest {
         h.preview(token){it.copy(editor=it.editor.moveRowDown(row))}
         h.cancel();assertEquals(original,h.current);assertFalse(h.canUndo)
         val addToken=h.begin()
-        h.preview(addToken){it.copy(editor=it.editor.add(row,"space"))}
+        h.preview(addToken){it.copy(editor=it.editor.add(row,"insert"))}
         h.commit();h.undo();assertEquals(original,h.current)
         val reopened=SettingsDraftHistory(h.current.value)
         assertFalse(reopened.canUndo);assertFalse(reopened.canRedo)

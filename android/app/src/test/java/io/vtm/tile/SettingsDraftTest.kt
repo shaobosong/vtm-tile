@@ -66,6 +66,6 @@ class SettingsDraftTest {
     }
     @Test fun onlyInputKeysRepeat() {
         for(id in listOf("ctrl","alt","shift","keyboard","paste","disconnect"))assertFalse(ShortcutKeys.byId.getValue(id).repeats())
-        for(id in listOf("left","f12","delete","backspace","slash"))assertTrue(ShortcutKeys.byId.getValue(id).repeats())
+        for(id in listOf("left","f12","delete","insert","slash"))assertTrue(ShortcutKeys.byId.getValue(id).repeats())
     }
 }

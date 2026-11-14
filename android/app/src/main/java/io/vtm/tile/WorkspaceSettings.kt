@@ -289,13 +289,15 @@ private data class DropTarget(val row:String,val key:String?,val bounds:Rect)
         }
     }
     picker?.let{selection->
-        AlertDialog(onDismissRequest={picker=null},title={Text(if(selection.replace==null)"添加按键" else "更换按键")},text={
-            LazyVerticalGrid(columns=GridCells.Adaptive(64.dp),modifier=Modifier.fillMaxWidth().heightIn(max=360.dp).testTag("key-picker"),horizontalArrangement=Arrangement.spacedBy(4.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                items(ShortcutKeys.all,key={it.id}){key->
-                    TextButton(onClick={editLayout{if(selection.replace==null)it.add(selection.row,key.id)else it.replace(selection.replace,key.id)};picker=null},colors=ButtonDefaults.textButtonColors(contentColor=MaterialTheme.colorScheme.onSurface),contentPadding=PaddingValues(8.dp),modifier=Modifier.heightIn(min=48.dp)){ShortcutContent(key,style=MaterialTheme.typography.labelLarge)}
-                }
-            }
-        },confirmButton={TextButton(onClick={picker=null}){Text("关闭")}})
+        key(selection) {
+            KeyboardPicker(editor.rows.indexOfFirst{it.id==selection.row}+1,selection.replace!=null,
+                initialKey=selection.replace?.let{id->editor.rows.flatMap{it.keys}.find{it.id==id}?.key},
+                onConfirm={keys->editLayout{layout->
+                    if(selection.replace==null)keys.fold(layout){updated,key->updated.add(selection.row,key.id)}
+                    else layout.replace(selection.replace,keys.single().id)
+                }},
+                onDismiss={picker=null},referenceWidth=previewWidth)
+        }
     }
     }
 }

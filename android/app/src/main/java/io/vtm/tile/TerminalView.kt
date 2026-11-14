@@ -8,6 +8,16 @@ import kotlinx.coroutines.*
 import com.termux.terminal.TerminalSession
 import com.termux.view.TerminalView as TermuxView
 
+/** Shared by shortcut dispatch and its process-free mapping tests. */
+internal fun shortcutAndroidKeyCode(vk:Int):Int?=when(vk) {
+    8->KeyEvent.KEYCODE_DEL;9->KeyEvent.KEYCODE_TAB;13->KeyEvent.KEYCODE_ENTER;27->KeyEvent.KEYCODE_ESCAPE
+    33->KeyEvent.KEYCODE_PAGE_UP;34->KeyEvent.KEYCODE_PAGE_DOWN;35->KeyEvent.KEYCODE_MOVE_END;36->KeyEvent.KEYCODE_MOVE_HOME
+    37->KeyEvent.KEYCODE_DPAD_LEFT;38->KeyEvent.KEYCODE_DPAD_UP;39->KeyEvent.KEYCODE_DPAD_RIGHT;40->KeyEvent.KEYCODE_DPAD_DOWN
+    45->KeyEvent.KEYCODE_INSERT;46->KeyEvent.KEYCODE_FORWARD_DEL
+    in 112..123->KeyEvent.KEYCODE_F1+vk-112
+    else->null
+}
+
 /** Adapts Termux input and painting to authentication and DirectVT workspace screens. */
 class TerminalView internal constructor(context:Context,val keyboardState:WorkspaceKeyboardState,
     private val workspaceReady:()->Boolean):FrameLayout(context) {
@@ -20,12 +30,11 @@ class TerminalView internal constructor(context:Context,val keyboardState:Worksp
     private var backgroundJob:Job?=null
     private val backgroundScope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
     var modifierState:Modifiers?=null
-    var beforeKeyboardBack:(()->Boolean)?=null
     private val settingsStore=WorkspaceSettingsStore(context)
     private var font=settingsStore.load().font
     private val fonts=WorkspaceFonts(context)
     private var appliedFamily:List<String>?=null
-    private val keyboard=WorkspaceKeyboardController(terminal,keyboardState,readAllowed={inputEnabled},beforeBack={beforeKeyboardBack?.invoke()==true})
+    private val keyboard=WorkspaceKeyboardController(terminal,keyboardState,readAllowed={inputEnabled})
     private val trackpad=TrackpadController(terminal,{invalidate()},{setFontSize(font*it)})
     fun setInputMode(mode:TerminalInputMode,fit:Boolean,settings:TrackpadSettings=TrackpadSettings()) { trackpad.configure(mode,fit,settings) }
     init {
@@ -246,18 +255,12 @@ class TerminalView internal constructor(context:Context,val keyboardState:Worksp
     fun text(s:String) { if(!inputEnabled)return;val value=if(modifierState?.shift in 1..2)shiftedAscii(s) else s;value.codePoints().forEach {terminal.inputCodePoint(it,false,false)};modifierState?.consume() }
     fun special(vk:Int,id:Int,s:String="") {
         if(!inputEnabled)return
-        val code=when(vk) {
-            8->KeyEvent.KEYCODE_DEL;9->KeyEvent.KEYCODE_TAB;13->KeyEvent.KEYCODE_ENTER;27->KeyEvent.KEYCODE_ESCAPE
-            33->KeyEvent.KEYCODE_PAGE_UP;34->KeyEvent.KEYCODE_PAGE_DOWN;35->KeyEvent.KEYCODE_MOVE_END;36->KeyEvent.KEYCODE_MOVE_HOME
-            37->KeyEvent.KEYCODE_DPAD_LEFT;38->KeyEvent.KEYCODE_DPAD_UP;39->KeyEvent.KEYCODE_DPAD_RIGHT;40->KeyEvent.KEYCODE_DPAD_DOWN
-            46->KeyEvent.KEYCODE_FORWARD_DEL
-            in 112..123->KeyEvent.KEYCODE_F1+vk-112
-            else->{text(s);return}
-        }
+        val code=shortcutAndroidKeyCode(vk)?:run{text(s);return}
         terminal.onKeyDown(code,KeyEvent(KeyEvent.ACTION_DOWN,code))
         terminal.onKeyUp(code,KeyEvent(KeyEvent.ACTION_UP,code));modifierState?.consume()
     }
     fun toggleKeyboard(){if(inputEnabled)keyboard.toggle()}
+    fun showVtmKeys(){if(inputEnabled)keyboard.showVtm()}
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         trackpad.attach()

@@ -81,7 +81,7 @@ class ShortcutLayoutPreviewTest {
         key("compact","Ctrl").performTouchInput{click()}
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription,"未选中"))
         key("compact","键盘").performTouchInput{longClick()}
-        compose.onNodeWithTag("shortcut-palette").assertDoesNotExist()
+        compose.onNodeWithTag("vtm-key-panel").assertDoesNotExist()
     }
 
     @Test fun compactHeightFitsScaledContentAndUnscaledGripWithoutExtraSpace() {
@@ -141,7 +141,7 @@ class ShortcutLayoutPreviewTest {
         }
     }
 
-    @Test fun scaledTouchHitsTheCorrectModifierAndKeyboardPalette() {
+    @Test fun scaledPreviewChangesOnlyLocalModifiersAndNeverOpensAWorkspacePanel() {
         compose.setContent {MaterialTheme {
             Box(Modifier.width(200.dp)){ShortcutLayoutPreview(KeyLayout(),10,320.dp,Modifier.testTag("preview"))}
         }}
@@ -149,7 +149,7 @@ class ShortcutLayoutPreviewTest {
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription,"单次"))
         key("preview","Alt").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription,"未选中"))
         key("preview","键盘").performTouchInput{longClick()}
-        compose.onNodeWithTag("shortcut-palette").assertIsDisplayed()
+        compose.onNodeWithTag("vtm-key-panel").assertDoesNotExist()
     }
 
     @Test fun horizontalScrollKeepsTheScaledViewportAndOtherRowFixed() {

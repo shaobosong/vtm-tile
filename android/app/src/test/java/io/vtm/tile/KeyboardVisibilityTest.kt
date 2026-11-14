@@ -4,6 +4,29 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class KeyboardVisibilityTest {
+    @Test fun vtmRequestsHideAndInvalidatesEveryQueuedImeShow() {
+        val host=Host();host.attach();host.visibility.toggle()
+        val old=host.requests.last()
+        host.visibility.showVtm()
+        assertEquals(WorkspaceInputMode.VTM,host.state.mode)
+        assertFalse(host.requests.last().first);assertFalse(host.visibility.enabled)
+        assertFalse(host.visibility.isCurrent(old.second,true))
+        host.visibility.observe(false,true)
+        assertEquals(WorkspaceInputMode.VTM,host.state.mode)
+    }
+    @Test fun toggleFromVtmExplicitlyShowsImeEvenIfItsPreviousHideHasNotFinished() {
+        val host=Host();host.attach();host.actual=true
+        host.visibility.showVtm();host.visibility.toggle()
+        assertEquals(WorkspaceInputMode.IME,host.state.mode)
+        assertTrue(host.requests.last().first)
+    }
+    @Test fun vtmSurvivesFocusAndModalInteractionChangesWithoutOpeningIme() {
+        val host=Host();host.attach();host.visibility.showVtm()
+        host.visibility.focusChanged(false);host.visibility.focusChanged(true)
+        host.visibility.interactionChanged(false);host.visibility.interactionChanged(true)
+        assertEquals(WorkspaceInputMode.VTM,host.state.mode)
+        assertTrue(host.requests.all{!it.first})
+    }
     private class Host(val state:WorkspaceKeyboardState=WorkspaceKeyboardState()) {
         var actual:Boolean?=false
         val requests=mutableListOf<Pair<Boolean,Long>>()

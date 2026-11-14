@@ -23,6 +23,29 @@ import kotlinx.coroutines.launch
 /** Device tests: real Compose measurement, touch dispatch and pixels, independent of SSH. */
 class ShortcutUiTest {
     @get:Rule val compose=createComposeRule()
+    @Test fun expandedKeyboardUsesTheSameFillAsLockedCtrlAndClearsWhenClosed() {
+        var active by mutableStateOf(false)
+        var dark by mutableStateOf(false)
+        compose.setContent{MaterialTheme(colorScheme=workspaceColors(dark)){Surface(color=MaterialTheme.colorScheme.surfaceContainerLow){
+            Row{
+                ShortcutButton(ShortcutKeys.byId.getValue("ctrl"),Modifier.width(40.dp),state=2,click={})
+                ShortcutKey(ShortcutKeys.byId.getValue("keyboard"),remember{Modifiers()},{},Modifier.width(40.dp),keyboardPanelActive=active)
+            }
+        }}}
+        for(mode in listOf(false,true)){
+            compose.runOnIdle{dark=mode;active=false}
+            val keyboard=compose.onNodeWithContentDescription("键盘")
+            fun pixel(node:SemanticsNodeInteraction)=node.captureToImage().toPixelMap()[1,1]
+            val normal=pixel(keyboard)
+            keyboard.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription,"VTM 面板未展开"))
+            compose.runOnIdle{active=true}
+            keyboard.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription,"VTM 面板已展开"))
+            assertEquals(pixel(compose.onNodeWithContentDescription("Ctrl")),pixel(keyboard))
+            assertNotEquals(normal,pixel(keyboard))
+            compose.runOnIdle{active=false}
+            assertEquals(normal,pixel(keyboard))
+        }
+    }
     @Test fun actionGlyphsHaveConsistentGeometryAndInkAcrossPresentations() {
         compose.setContent {MaterialTheme(colorScheme=workspaceColors(false)) {Surface {
             Column {

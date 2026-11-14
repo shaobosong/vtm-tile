@@ -20,8 +20,7 @@ import androidx.core.view.WindowInsetsAnimationCompat
 internal class WorkspaceKeyboardController(
     private val editor:View,
     val state:WorkspaceKeyboardState,
-    private val readAllowed:()->Boolean={true},
-    private val beforeBack:()->Boolean={false}
+    private val readAllowed:()->Boolean={true}
 ) {
     private var attached=false
     private var window:Window?=null
@@ -70,6 +69,21 @@ internal class WorkspaceKeyboardController(
         updateBackCallback()
     }
 
+    fun showVtm() {
+        interactionChanged()
+        if(animations.isEmpty())recordImeHeight()
+        visibility.showVtm()
+        updateBackCallback()
+    }
+
+    private fun recordImeHeight() {
+        val insets=ViewCompat.getRootWindowInsets(editor)?:return
+        if(!insets.isVisible(WindowInsetsCompat.Type.ime()))return
+        val height=(insets.getInsets(WindowInsetsCompat.Type.ime()).bottom-insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.navigationBars()).bottom).coerceAtLeast(0)
+        val config=editor.resources.configuration
+        state.recordImeHeight(config.screenWidthDp,config.screenHeightDp,height)
+    }
+
     fun interactionChanged() {
         visibility.interactionChanged(readAllowed())
         updateBackCallback()
@@ -116,7 +130,10 @@ internal class WorkspaceKeyboardController(
         val generation=visibility.generation
         val confirm=Runnable {
             if(visibility.active && visibility.generation==generation && editor.hasWindowFocus() && animations.isEmpty()) {
-                imeVisible()?.let {visibility.observe(it,true)}
+                imeVisible()?.let {
+                    if(it && readAllowed() && state.shown){recordImeHeight();state.finishImeTransition()}
+                    visibility.observe(it,true)
+                }
                 updateBackCallback()
             }
         }
@@ -132,13 +149,13 @@ internal class WorkspaceKeyboardController(
         updateBackCallback()
     }
 
-    private fun handlesBack()=visibility.active && readAllowed() && (state.shown || imeVisible()==true)
+    private fun handlesBack()=visibility.active && readAllowed() && (state.mode!=WorkspaceInputMode.HIDDEN || imeVisible()==true)
     fun backBeforeIme(event:KeyEvent):Boolean {
         if(!handlesBack())return false
         if(event.action==KeyEvent.ACTION_UP && !event.isCanceled)handleBack()
         return true
     }
-    private fun handleBack(){if(!beforeBack())state.request(false)}
+    private fun handleBack(){state.request(false)}
     private fun updateBackCallback() {
         if(Build.VERSION.SDK_INT<33)return
         val dispatcher=window?.onBackInvokedDispatcher?:return

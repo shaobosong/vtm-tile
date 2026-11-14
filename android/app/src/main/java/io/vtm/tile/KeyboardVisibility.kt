@@ -45,9 +45,12 @@ internal class KeyboardVisibility(
     }
     fun toggle() {
         if(!attached || !allowed)return
+        // A VTM -> IME request is explicit, even while the old IME hide is animating.
+        if(state.mode==WorkspaceInputMode.VTM){state.request(true);return}
         val actual=if(focused)visible() else lastVisible
         state.request(!(actual ?: state.shown))
     }
+    fun showVtm() {if(attached && allowed)state.showVtm()}
     private fun refresh() {
         if(!active)return
         generation++

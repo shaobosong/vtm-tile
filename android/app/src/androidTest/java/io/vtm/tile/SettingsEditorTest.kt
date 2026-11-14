@@ -353,10 +353,42 @@ class SettingsEditorTest {
         compose.onNode(hasText("第 1 行")).performScrollTo()
         compose.onAllNodesWithText("编辑")[0].performClick()
         compose.onNodeWithText("更换按键").performClick()
-        compose.onNodeWithTag("key-picker").performScrollToNode(hasText("F12"))
-        compose.onNodeWithText("F12").performClick()
+        compose.onNodeWithTag("key-picker").performScrollToNode(hasContentDescription("F12"))
+        compose.onNodeWithContentDescription("F12").performClick()
+        compose.onNodeWithText("完成").performClick()
         compose.onNodeWithText("保存").performClick()
         compose.runOnIdle{assertEquals(listOf("f12","tab"),saved.layout.rows.single())}
+    }
+    @Test fun pickerCommitsOneBatchAndUndoRemovesTheWholeBatch() {
+        val initial=WorkspaceSettingsValue(layout=KeyLayout(rows=listOf(listOf("esc"))))
+        var saved=initial
+        compose.setContent{MaterialTheme{WorkspaceSettings(initial,{saved=it},{})}}
+        compose.onNodeWithText("＋ 添加按键").performScrollTo().performClick()
+        val picker=hasAnyAncestor(hasTestTag("keyboard-picker-dialog"))
+        compose.onNode(hasContentDescription("Ctrl") and picker).performClick()
+        compose.onNode(hasContentDescription("Alt") and picker).performClick()
+        compose.onNodeWithTag("key-picker").performScrollToNode(hasContentDescription("断开"))
+        compose.onNode(hasContentDescription("断开") and picker).performClick()
+        compose.onNodeWithText("已选择 3 个").assertIsDisplayed()
+        compose.runOnIdle{assertEquals(initial,saved)}
+        compose.onNodeWithText("完成").performClick()
+        compose.onNodeWithTag("keyboard-picker-dialog").assertDoesNotExist()
+        compose.onNodeWithContentDescription("撤销").performClick()
+        compose.onNodeWithText("保存").performClick()
+        compose.runOnIdle{assertEquals(listOf("esc"),saved.layout.rows.single())}
+    }
+    @Test fun cancelSettingsDiscardsConfirmedPickerBatch() {
+        val initial=WorkspaceSettingsValue(layout=KeyLayout(rows=listOf(listOf("esc"))))
+        var saved=initial
+        var open by mutableStateOf(true)
+        compose.setContent{MaterialTheme{if(open)WorkspaceSettings(saved,{saved=it},{open=false})}}
+        compose.onNodeWithText("＋ 添加按键").performScrollTo().performClick()
+        compose.onNode(hasContentDescription("Ctrl") and hasAnyAncestor(hasTestTag("keyboard-picker-dialog"))).performClick()
+        compose.onNodeWithText("完成").performClick()
+        compose.onNodeWithText("取消").performClick()
+        compose.runOnIdle{assertEquals(initial,saved);open=true}
+        compose.onNodeWithText("保存").performClick()
+        compose.runOnIdle{assertEquals(initial,saved)}
     }
     @Test fun handleDragDoesNotRequireLongPress() {
         val initial=WorkspaceSettingsValue(layout=KeyLayout(rows=listOf(listOf("esc","tab","enter"))))
