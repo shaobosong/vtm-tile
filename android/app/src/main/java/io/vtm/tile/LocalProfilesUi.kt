@@ -83,24 +83,30 @@ import androidx.compose.ui.window.DialogProperties
     val context=androidx.compose.ui.platform.LocalContext.current
     var draft by remember(initial.id){mutableStateOf(initial)}
     var port by remember(initial.id){mutableStateOf(initial.port.toString())}
+    var jumpPort by remember(initial.id){mutableStateOf(initial.jumpHost.port.toString())}
     var advanced by remember{mutableStateOf(false)}
     var discard by remember{mutableStateOf(false)}
     var attempted by remember{mutableStateOf(false)}
     var failure by remember{mutableStateOf<String?>(null)}
     var imported by remember{mutableStateOf<ByteArray?>(null)}
     var remove by remember{mutableStateOf(false)}
-    fun closeEditor(){if(draft!=initial || port!=initial.port.toString() || imported!=null || remove)discard=true else onDismiss()}
+    var jumpImported by remember{mutableStateOf<ByteArray?>(null)}
+    var jumpRemove by remember{mutableStateOf(false)}
+    var importingJump by remember{mutableStateOf(false)}
+    fun closeEditor(){if(draft!=initial || port!=initial.port.toString() || jumpPort!=initial.jumpHost.port.toString() || imported!=null || remove || jumpImported!=null || jumpRemove)discard=true else onDismiss()}
     androidx.activity.compose.BackHandler { closeEditor() }
     val importer=androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()){uri->
         if(uri!=null)runCatching {
             context.contentResolver.openInputStream(uri)!!.use{input->
                 val output=java.io.ByteArrayOutputStream();val buffer=ByteArray(4096)
                 while(true){val n=input.read(buffer);if(n<0)break;require(output.size()+n<=1024*1024){"私钥超过 1 MB"};output.write(buffer,0,n)}
-                require(output.size()>0){"私钥为空"};imported?.fill(0);imported=output.toByteArray();remove=false
+                require(output.size()>0){"私钥为空"}
+                if(importingJump){jumpImported?.fill(0);jumpImported=output.toByteArray();jumpRemove=false}
+                else {imported?.fill(0);imported=output.toByteArray();remove=false}
             }
         }.onFailure{failure=it.message}
     }
-    DisposableEffect(Unit){onDispose{imported?.fill(0)}}
+    DisposableEffect(Unit){onDispose{imported?.fill(0);jumpImported?.fill(0)}}
     val errors=if(attempted)draft.connectionErrors() else emptyMap()
     Dialog(onDismissRequest={closeEditor()},properties=DialogProperties(usePlatformDefaultWidth=false)) {
         Surface(Modifier.fillMaxSize().systemBarsPadding().imePadding(),color=MaterialTheme.colorScheme.surface) {
@@ -127,8 +133,31 @@ import androidx.compose.ui.window.DialogProperties
                         if(draft.keyAuth) {
                             Text("导入后，私钥在保存配置时写入应用私有目录，可随时移除。",style=MaterialTheme.typography.bodySmall)
                             Text(if(imported!=null)"已选择私钥，保存后生效" else if(!remove && store?.keyFile(draft)?.isFile==true)"已保存私钥" else "尚未导入私钥")
-                            OutlinedButton(onClick={importer.launch(arrayOf("*/*"))}){Text("选择私钥文件")}
+                            OutlinedButton(onClick={importingJump=false;importer.launch(arrayOf("*/*"))}){Text("选择私钥文件")}
                             TextButton(onClick={imported?.fill(0);imported=null;remove=true}){Text("移除私钥")}
+                        }
+                    }
+                    ProfileSection("SSH 跳板机","通过一台 SSH 服务器连接目标；跳板机需允许 TCP 转发。") {
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                            Text("使用 SSH 跳板机",Modifier.weight(1f))
+                            Switch(draft.jumpEnabled,{draft=draft.copy(jumpEnabled=it)},modifier=Modifier.testTag("jump-enabled"))
+                        }
+                        if(draft.jumpEnabled) {
+                            OutlinedTextField(draft.jumpHost.host,{draft=draft.copy(jumpHost=draft.jumpHost.copy(host=it))},label={Text("跳板机地址")},isError="jumpHost" in errors,modifier=Modifier.fillMaxWidth().testTag("jump-host"),singleLine=true)
+                            ProfileError(errors["jumpHost"])
+                            OutlinedTextField(draft.jumpHost.user,{draft=draft.copy(jumpHost=draft.jumpHost.copy(user=it))},label={Text("跳板机用户名")},isError="jumpUser" in errors,modifier=Modifier.fillMaxWidth().testTag("jump-user"),singleLine=true)
+                            ProfileError(errors["jumpUser"])
+                            OutlinedTextField(jumpPort,{jumpPort=it;draft=draft.copy(jumpHost=draft.jumpHost.copy(port=it.toIntOrNull()?:0))},label={Text("跳板机 SSH 端口")},isError="jumpPort" in errors,modifier=Modifier.fillMaxWidth().testTag("jump-port"),singleLine=true)
+                            ProfileError(errors["jumpPort"])
+                            Text("跳板机认证方式",style=MaterialTheme.typography.labelLarge)
+                            Text("密码和私钥口令在连接时输入，不保存。",style=MaterialTheme.typography.bodySmall)
+                            Row(verticalAlignment=Alignment.CenterVertically){RadioButton(!draft.jumpHost.keyAuth,{draft=draft.copy(jumpHost=draft.jumpHost.copy(keyAuth=false))});Text("跳板机交互式密码")}
+                            Row(verticalAlignment=Alignment.CenterVertically){RadioButton(draft.jumpHost.keyAuth,{draft=draft.copy(jumpHost=draft.jumpHost.copy(keyAuth=true))});Text("跳板机导入私钥")}
+                            if(draft.jumpHost.keyAuth) {
+                                Text(if(jumpImported!=null)"已选择跳板机私钥，保存后生效" else if(!jumpRemove && store?.keyFile(draft,true)?.isFile==true)"已保存跳板机私钥" else "尚未导入跳板机私钥")
+                                OutlinedButton(onClick={importingJump=true;importer.launch(arrayOf("*/*"))}){Text("选择跳板机私钥文件")}
+                                TextButton(onClick={jumpImported?.fill(0);jumpImported=null;jumpRemove=true}){Text("移除跳板机私钥")}
+                            }
                         }
                     }
                     TextButton(onClick={advanced=!advanced}){Text(if(advanced)"收起高级选项" else "高级选项")}
@@ -148,8 +177,11 @@ import androidx.compose.ui.window.DialogProperties
                         if(draft.connectionErrors().isEmpty()) {
                             failure=runCatching {
                                 if(draft.keyAuth)require(imported!=null || (!remove && store?.keyFile(draft)?.isFile==true)){"请先导入私钥"}
+                                if(draft.jumpEnabled && draft.jumpHost.keyAuth)require(jumpImported!=null || (!jumpRemove && store?.keyFile(draft,true)?.isFile==true)){"请先导入跳板机私钥"}
                                 if(imported!=null)store?.saveKey(draft,imported!!)
                                 if(remove)store?.removeKey(draft)
+                                if(jumpImported!=null)store?.saveKey(draft,jumpImported!!,true)
+                                if(jumpRemove)store?.removeKey(draft,true)
                                 onSave(draft)
                             }.getOrElse{it.message ?: "保存失败"}
                         }

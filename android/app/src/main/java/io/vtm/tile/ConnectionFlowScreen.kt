@@ -53,11 +53,12 @@ internal fun ConnectionFlowScreen(attempt:ConnectionAttempt,stage:ConnectionStag
                         when {
                             ended -> SelectionContainer {Text(attempt.reason?.takeIf{it.isNotBlank()} ?: "未提供技术详情",softWrap=true)}
                             hostKey!=null -> {
-                                Text(attempt.profile?.targetLabel().orEmpty(),color=MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("${hostKey.info.role.label}：${hostKey.info.host}:${hostKey.info.port}",color=MaterialTheme.colorScheme.onSurfaceVariant)
                                 Text("请通过可信渠道核对服务器指纹。",style=MaterialTheme.typography.bodyMedium)
                                 SelectionContainer {Text("${hostKey.info.host}:${hostKey.info.port}\n${hostKey.info.keyType}\n${hostKey.info.fingerprint}")}
                             }
                             authentication!=null -> {
+                                authentication.endpoint?.let { Text("${authentication.role.label}：$it",color=MaterialTheme.colorScheme.onSurfaceVariant) }
                                 if(authentication.message.isNotBlank())Text(authentication.message)
                                 authentication.prompts.forEachIndexed { index,label ->
                                     OutlinedTextField(values[index],{values[index]=it},label={Text(label)},modifier=Modifier.fillMaxWidth(),singleLine=true,

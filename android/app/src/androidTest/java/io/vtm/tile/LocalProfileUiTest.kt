@@ -67,6 +67,36 @@ class LocalProfileUiTest {
         compose.onNodeWithTag("local-profile-save").performClick()
         compose.runOnIdle{assertEquals("我的配置",saved?.name)}
     }
+    @Test fun jumpFieldsValidateAndSurviveDisableAndReenable() {
+        var saved:LocalProfile?=null
+        compose.setContent {MaterialTheme{LocalProfileEditor(LocalProfile(host="target.test",user="target"),{},{saved=it;null})}}
+        compose.onNodeWithTag("jump-host").assertDoesNotExist()
+        compose.onNodeWithTag("jump-enabled").performScrollTo().performClick()
+        compose.onNodeWithTag("local-profile-save").performClick()
+        compose.runOnIdle{assertNull(saved)}
+        compose.onNodeWithTag("jump-host").performScrollTo().performTextInput("jump.test")
+        compose.onNodeWithTag("jump-user").performScrollTo().performTextInput("jump")
+        compose.onNodeWithTag("jump-port").performScrollTo().performTextReplacement("2222")
+        compose.onNodeWithTag("jump-enabled").performScrollTo().performClick()
+        compose.onNodeWithTag("jump-host").assertDoesNotExist()
+        compose.onNodeWithTag("jump-enabled").performClick()
+        compose.onNodeWithTag("jump-host").assertTextContains("jump.test")
+        compose.onNodeWithTag("local-profile-save").performClick()
+        compose.runOnIdle {
+            assertTrue(saved!!.jumpEnabled)
+            assertEquals(SshJumpHost("jump.test","jump",2222),saved!!.jumpHost)
+        }
+    }
+
+    @Test fun cancellingJumpDraftDoesNotSave() {
+        var saved:LocalProfile?=null;var dismissed=false
+        compose.setContent {MaterialTheme{LocalProfileEditor(LocalProfile(host="target.test",user="target"),{dismissed=true},{saved=it;null})}}
+        compose.onNodeWithTag("jump-enabled").performScrollTo().performClick()
+        compose.onNodeWithTag("jump-host").performScrollTo().performTextInput("unsaved.test")
+        compose.onNodeWithText("取消").performClick()
+        compose.onNodeWithText("放弃修改").performClick()
+        compose.runOnIdle{assertTrue(dismissed);assertNull(saved)}
+    }
     private fun narrowCards(dark:Boolean) {
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val root=File(context.cacheDir,"profile-ui-"+UUID.randomUUID())

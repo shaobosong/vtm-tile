@@ -38,7 +38,7 @@ android {
         }
     }
     defaultConfig {
-        applicationId = "io.vtm.tile"; minSdk = 28; targetSdk = 36; versionCode = 35; versionName = "0.13.4"
+        applicationId = "io.vtm.tile"; minSdk = 28; targetSdk = 36; versionCode = 36; versionName = "0.14.0"
         ndk { abiFilters += listOf("arm64-v8a") }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

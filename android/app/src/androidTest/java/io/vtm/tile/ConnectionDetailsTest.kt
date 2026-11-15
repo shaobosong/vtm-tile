@@ -27,4 +27,10 @@ class ConnectionDetailsTest {
         compose.setContent {MaterialTheme{ConnectionDetailsDialog(profile){}}}
         compose.onNodeWithText("远端会话 pin：默认会话（未指定 pin）").assertIsDisplayed()
     }
+    @Test fun jumpPathUsesCapturedConnectionMetadata() {
+        val profile=Profile.from(LocalProfile(host="target.test",user="target",jumpEnabled=true,jumpHost=SshJumpHost("jump.test","jump",2222)))
+        compose.setContent {MaterialTheme{ConnectionDetailsDialog(profile){}}}
+        compose.onNodeWithText("跳板机：jump@jump.test:2222",substring=true).assertIsDisplayed()
+        compose.onNodeWithText("连接路径：跳板机 → 目标服务器",substring=true).assertIsDisplayed()
+    }
 }

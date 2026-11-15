@@ -16,6 +16,7 @@ import androidx.compose.ui.unit.dp
 internal fun AuthenticationForm(request: AuthenticationRequest, answer: (List<String>?) -> Unit) {
     val values = remember(request) { mutableStateListOf<String>().apply { repeat(request.prompts.size) { add("") } } }
     Text(request.title,style=MaterialTheme.typography.titleMedium)
+    request.endpoint?.let { Text("${request.role.label}：$it") }
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (request.message.isNotBlank()) Text(request.message)
                 request.prompts.forEachIndexed { index, label ->

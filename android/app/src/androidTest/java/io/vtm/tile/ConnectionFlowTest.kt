@@ -52,6 +52,20 @@ class ConnectionFlowTest {
         compose.onNodeWithText("继续").performClick()
         compose.runOnIdle{assertEquals(listOf("alice","123456"),answer)}
     }
+    @Test fun jumpAuthenticationShowsEndpointAndNeverLabelsItAsTheTarget() {
+        mount(auth=AuthenticationRequest("SSH 密码","",listOf("密码"),listOf(false),SshEndpointRole.JUMP,"jump@jump.test:2222"))
+        compose.onNodeWithText("跳板机：jump@jump.test:2222").assertIsDisplayed()
+        compose.onNodeWithText("目标服务器：",substring=true).assertDoesNotExist()
+    }
+    @Test fun jumpFingerprintShowsActualJumpAddress() {
+        val request=HostKeyRequest(HostKeyInfo("jump.test",2222,"ED25519","SHA256:jump",SshEndpointRole.JUMP))
+        compose.setContent {MaterialTheme {
+            ConnectionFlowScreen(attempt,ConnectionStage.HOST_KEY,true,null,request,{},{},{_,_->},{_,_->})
+        }}
+        compose.onNodeWithText("跳板机：jump.test:2222").assertIsDisplayed()
+        compose.onNodeWithText("SHA256:jump",substring=true).assertIsDisplayed()
+        compose.onNodeWithText("alice@example.test").assertDoesNotExist()
+    }
     @Test fun detailsAreVisibleImmediatelyInsideOneDialog() {
         mount(finished=true)
         compose.onAllNodes(isDialog()).assertCountEquals(1)

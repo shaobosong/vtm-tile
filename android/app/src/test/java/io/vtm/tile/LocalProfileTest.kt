@@ -78,4 +78,45 @@ class LocalProfileTest {
         assertEquals(p.config,store.configFile(p)!!.readText())
     }
 
+    @Test fun jumpConfigurationAndBothKeysSurviveCopyAndDeleteIndependently() {
+        val store=store()
+        val p=LocalProfile(host="target.test",user="target",jumpEnabled=true,jumpHost=SshJumpHost("jump.test","jump",2200,true))
+        store.saveKey(p,"target key".toByteArray())
+        store.saveKey(p,"jump key".toByteArray(),true)
+        store.save(p)
+        assertEquals(p,store.load().selected)
+        val copied=store.copyProfile(p).selected
+        assertEquals(p.jumpHost,copied.jumpHost)
+        assertEquals("target key",store.keyFile(copied).readText())
+        assertEquals("jump key",store.keyFile(copied,true).readText())
+        store.removeKey(copied,true)
+        assertTrue(store.keyFile(copied).isFile)
+        assertTrue(store.keyFile(p,true).isFile)
+        store.saveKey(copied,"replacement".toByteArray(),true)
+        store.delete(copied.id)
+        assertFalse(store.keyFile(copied).exists())
+        assertFalse(store.keyFile(copied,true).exists())
+        assertEquals("jump key",store.keyFile(p,true).readText())
+        store.save(p.copy(jumpEnabled=false))
+        assertEquals(p.jumpHost,store.load().selected.jumpHost)
+        store.delete(p.id)
+        assertFalse(store.keyFile(p,true).exists())
+    }
+
+    @Test fun legacyRecordsDefaultToDirectAndJumpValidationOnlyAppliesWhenEnabled() {
+        val store=store();val p=LocalProfile(host="target.test",user="target")
+        store.save(p)
+        val path=File(temp.root,"profiles/profiles.json")
+        val json=org.json.JSONObject(path.readText())
+        val entry=json.getJSONArray("items").getJSONObject(1)
+        entry.remove("jumpEnabled");entry.remove("jumpHost")
+        path.writeText(json.toString())
+        assertEquals(p,store.load().selected)
+        assertTrue(p.copy(jumpHost=SshJumpHost(port=0)).connectionErrors().isEmpty())
+        val errors=p.copy(jumpEnabled=true,jumpHost=SshJumpHost(port=0)).connectionErrors()
+        assertTrue(errors.keys.containsAll(listOf("jumpHost","jumpUser","jumpPort")))
+        assertTrue(p.copy(jumpEnabled=true,jumpHost=SshJumpHost("2001:db8::1","jump",65535)).connectionErrors().isEmpty())
+        assertTrue("jumpHost" in p.copy(jumpEnabled=true,jumpHost=SshJumpHost("-bad","jump")).connectionErrors())
+    }
+
 }

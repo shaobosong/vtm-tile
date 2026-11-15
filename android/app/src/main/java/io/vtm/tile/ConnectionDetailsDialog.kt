@@ -17,6 +17,7 @@ internal fun ConnectionDetailsDialog(profile:Profile,onDismiss:()->Unit) {
             Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)) {
                 Text(profile.name,style=MaterialTheme.typography.titleMedium)
                 Text("服务器：${profile.host}\n端口：${profile.port}\n用户：${profile.user}")
+                profile.jumpHost?.let { Text("跳板机：${it.user}@${it.host}:${it.port}\n连接路径：跳板机 → 目标服务器") }
                 Text("远端会话 pin：${profile.pinLabel()}",softWrap=true)
             }
         }

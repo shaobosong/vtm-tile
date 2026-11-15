@@ -7,9 +7,9 @@ import android.os.Handler
 import android.os.Looper
 
 /** Display metadata captured from the profile used to start this connection. */
-data class Profile(val name:String,val host:String,val port:Int,val user:String,val remotePin:String="") {
+data class Profile(val name:String,val host:String,val port:Int,val user:String,val remotePin:String="",val jumpHost:SshJumpHost?=null) {
     companion object {
-        fun from(profile:LocalProfile)=Profile(profile.name,profile.host,profile.port,profile.user,profile.remotePin)
+        fun from(profile:LocalProfile)=Profile(profile.name,profile.host,profile.port,profile.user,profile.remotePin,profile.jumpHost.takeIf{profile.jumpEnabled})
     }
     fun pinLabel()=remotePin.ifBlank { "默认会话（未指定 pin）" }
 }
@@ -152,6 +152,7 @@ class ConnectionService:Service() {
             Workspace.profile = Profile.from(profile)
             ssh = SshConnection(
                 profile, java.io.File(filesDir, "ssh"), LocalProfileStore(java.io.File(filesDir, "local-profiles")).keyFile(profile),
+                jumpKey = LocalProfileStore(java.io.File(filesDir, "local-profiles")).keyFile(profile,true),
                 stage = { value -> main.post { if(current()) Workspace.stage=value } },
                 status = { message -> main.post { if (current()) Workspace.status = message } },
                 authenticate = { request ->

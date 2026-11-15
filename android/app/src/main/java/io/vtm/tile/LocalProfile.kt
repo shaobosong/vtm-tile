@@ -8,11 +8,13 @@ import java.nio.file.StandardCopyOption
 import java.util.UUID
 
 data class LocalEnv(val name:String="",val value:String="")
+data class SshJumpHost(val host:String="",val user:String="",val port:Int=22,val keyAuth:Boolean=false)
 data class LocalProfile(
     val id:String=UUID.randomUUID().toString(), val name:String="新配置集",
     val directory:String="", val environment:List<LocalEnv> = emptyList(),
     val script:String="", val config:String="",
-    val host:String="",val user:String="",val port:Int=22,val remotePin:String="",val keyAuth:Boolean=false
+    val host:String="",val user:String="",val port:Int=22,val remotePin:String="",val keyAuth:Boolean=false,
+    val jumpEnabled:Boolean=false,val jumpHost:SshJumpHost=SshJumpHost()
 ) {
     fun targetLabel()=if(host.isBlank())"待填写 SSH 目标" else "$user@$host" + if(port==22)"" else ":$port"
     fun duplicate()=copy(id=UUID.randomUUID().toString(),name="$name 副本",environment=environment.toList())
@@ -32,6 +34,11 @@ data class LocalProfile(
         if(host.isBlank() || host.startsWith("-") || host.any{it.isWhitespace() || it=='\u0000' || it=='/'})put("host","请输入有效的服务器地址")
         if(user.isBlank() || user.any{it.isWhitespace() || it=='\u0000'})put("user","请输入用户名")
         if(port !in 1..65535)put("port","端口应在 1–65535 之间")
+        if(jumpEnabled) {
+            if(jumpHost.host.isBlank() || jumpHost.host.startsWith("-") || jumpHost.host.any{it.isWhitespace() || it=='\u0000' || it=='/'})put("jumpHost","请输入有效的跳板机地址")
+            if(jumpHost.user.isBlank() || jumpHost.user.any{it.isWhitespace() || it=='\u0000'})put("jumpUser","请输入跳板机用户名")
+            if(jumpHost.port !in 1..65535)put("jumpPort","端口应在 1–65535 之间")
+        }
         if(remotePin.isNotEmpty() && !remotePin.matches(Regex("[A-Za-z0-9_.-]+")))put("remotePin","会话标识只能包含字母、数字、点、下划线和短横线")
     }
     fun workingDirectory(home:File):File {
@@ -54,6 +61,7 @@ class LocalProfileStore(private val root:File) {
             val o=entries.getJSONObject(index);val env=o.getJSONArray("environment")
             LocalProfile(o.getString("id"),o.getString("name"),o.optString("directory"),
                 (0 until env.length()).map {val e=env.getJSONObject(it);LocalEnv(e.getString("name"),e.getString("value"))},o.optString("script"),o.optString("config"),o.optString("host"),o.optString("user"),o.optInt("port",22),o.optString("remotePin"),o.optBoolean("keyAuth",false))
+                .copy(jumpEnabled=o.optBoolean("jumpEnabled",false),jumpHost=o.optJSONObject("jumpHost")?.let{j->SshJumpHost(j.optString("host"),j.optString("user"),j.optInt("port",22),j.optBoolean("keyAuth",false))} ?: SshJumpHost())
                 .also{require(it.errors().isEmpty())}
         }.getOrNull() }.distinctBy{it.id}
         require(profiles.isNotEmpty())
@@ -63,6 +71,7 @@ class LocalProfileStore(private val root:File) {
         require(root.isDirectory || root.mkdirs()) {"无法创建配置目录"}
         val json=JSONObject().put("selectedId",state.selectedId).put("items",JSONArray().also { a-> state.items.forEach{p->
             a.put(JSONObject().put("id",p.id).put("name",p.name).put("directory",p.directory).put("script",p.script).put("config",p.config).put("host",p.host).put("user",p.user).put("port",p.port).put("remotePin",p.remotePin).put("keyAuth",p.keyAuth)
+                .put("jumpEnabled",p.jumpEnabled).put("jumpHost",JSONObject().put("host",p.jumpHost.host).put("user",p.jumpHost.user).put("port",p.jumpHost.port).put("keyAuth",p.jumpHost.keyAuth))
                 .put("environment",JSONArray().also{env->p.environment.forEach{env.put(JSONObject().put("name",it.name).put("value",it.value))}}))
         } })
         val pending=File(root,"profiles.tmp");pending.writeText(json.toString(),Charsets.UTF_8)
@@ -80,19 +89,19 @@ class LocalProfileStore(private val root:File) {
         val remaining=state.items.filterNot{it.id==id}
         val updated=write(LocalProfiles(remaining,if(state.selectedId==id)remaining.first().id else state.selectedId))
         // Delete only the corresponding generated config, never the shared HOME.
-        if(id.matches(Regex("[a-zA-Z0-9-]{1,80}"))) {File(root,"config/$id.xml").delete();File(root,"keys/$id.key").delete()}
+        if(id.matches(Regex("[a-zA-Z0-9-]{1,80}"))) {File(root,"config/$id.xml").delete();File(root,"keys/$id.key").delete();File(root,"keys/$id.jump.key").delete()}
         return updated
     }
-    fun keyFile(profile:LocalProfile):File {require(profile.id.matches(Regex("[a-zA-Z0-9-]{1,80}")));return File(root,"keys/${profile.id}.key")}
-    fun saveKey(profile:LocalProfile,bytes:ByteArray) {
+    fun keyFile(profile:LocalProfile,jump:Boolean=false):File {require(profile.id.matches(Regex("[a-zA-Z0-9-]{1,80}")));return File(root,"keys/${profile.id}${if(jump)".jump" else ""}.key")}
+    fun saveKey(profile:LocalProfile,bytes:ByteArray,jump:Boolean=false) {
         require(bytes.isNotEmpty() && bytes.size<=1024*1024){"私钥大小应在 1 B 到 1 MB 之间"}
-        val file=keyFile(profile);require(file.parentFile!!.isDirectory || file.parentFile!!.mkdirs())
+        val file=keyFile(profile,jump);require(file.parentFile!!.isDirectory || file.parentFile!!.mkdirs())
         file.writeBytes(bytes);file.setReadable(false,false);file.setWritable(false,false);file.setReadable(true,true);file.setWritable(true,true)
     }
-    fun removeKey(profile:LocalProfile){keyFile(profile).delete()}
+    fun removeKey(profile:LocalProfile,jump:Boolean=false){keyFile(profile,jump).delete()}
     fun copyProfile(profile:LocalProfile):LocalProfiles {
-        val copy=profile.duplicate();val key=keyFile(profile)
-        if(key.isFile)saveKey(copy,key.readBytes())
+        val copy=profile.duplicate()
+        for(jump in listOf(false,true)) {val key=keyFile(profile,jump);if(key.isFile)saveKey(copy,key.readBytes(),jump)}
         return save(copy)
     }
     fun configFile(profile:LocalProfile):File? {
