@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
@@ -61,8 +62,6 @@ class MainActivity:ComponentActivity() {
         var showSettings by remember{mutableStateOf(false)}
         var showDetails by remember{mutableStateOf(false)}
         val actionsMenu=remember{WorkspaceMenuState()}
-        // Child editors, menus, dialogs and the IME retain their own higher-priority handlers.
-        BackHandler(enabled=!showSettings && !showDetails) {moveTaskToBack(true)}
         val keyLayout=settings.layout
         val localStore=remember {
             val store=LocalProfileStore(java.io.File(filesDir,"local-profiles"))
@@ -82,11 +81,23 @@ class MainActivity:ComponentActivity() {
         val modifiers=remember{Modifiers()}
         val attempt=Workspace.attempt
         val interactive=Workspace.connected && attempt.phase==ConnectionPhase.RUNNING && Workspace.direct?.screen!=null
+        var disconnectGeneration by rememberSaveable{mutableStateOf<Long?>(null)}
+        val showDisconnect=interactive && disconnectGeneration==attempt.generation
+        fun requestDisconnect() {
+            if(interactive)disconnectGeneration=attempt.generation
+        }
+        LaunchedEffect(interactive,attempt.generation) {
+            if(!interactive || disconnectGeneration!=attempt.generation)disconnectGeneration=null
+        }
+        // Child editors, menus, dialogs and the IME retain their own higher-priority handlers.
+        BackHandler(enabled=!showSettings && !showDetails && !showDisconnect) {
+            if(interactive)requestDisconnect() else moveTaskToBack(true)
+        }
         WorkspaceScreenAwake(window,settings.keepScreenOn && interactive)
         var displayedGeneration by remember {mutableStateOf<Long?>(null)}
         val viewGeneration=if(interactive)attempt.generation else displayedGeneration
         SideEffect { if(interactive)displayedGeneration=attempt.generation else if(attempt.phase==ConnectionPhase.IDLE){displayedGeneration=null;terminal=null} }
-        val allowInput=interactive && !showSettings && !showDetails
+        val allowInput=interactive && !showSettings && !showDetails && !showDisconnect
         val dismissMenu:(()->Unit)?=if(actionsMenu.expanded && allowInput)actionsMenu::dismiss else null
         val menuHost=terminal
         SideEffect{menuHost?.setMenuDismissHandler(dismissMenu)}
@@ -99,7 +110,7 @@ class MainActivity:ComponentActivity() {
                 "trackpad"->toggleTrackpad()
                 "keyboard"->terminal?.toggleKeyboard()
                 "paste"->{val clip=getSystemService(android.content.ClipboardManager::class.java).primaryClip;clip?.getItemAt(0)?.coerceToText(this@MainActivity)?.let{terminal?.paste(it.toString())}}
-                "disconnect"->Workspace.disconnect(this@MainActivity)
+                "disconnect"->requestDisconnect()
                 else->if(key.isTextInput)terminal?.text(key.text) else terminal?.special(key.vk,key.keyId,key.text)
             }
         }
@@ -121,7 +132,7 @@ class MainActivity:ComponentActivity() {
                 ServerHeader(Workspace.profile ?: attempt.profile?.let{Profile.from(it)},onDetails={if(allowInput)showDetails=true}) {
                     WorkspaceActionsMenu(enabled=allowInput,onToggleKeyboard={terminal?.toggleKeyboard()},
                         onPaste={val clip=getSystemService(android.content.ClipboardManager::class.java).primaryClip;clip?.getItemAt(0)?.coerceToText(this@MainActivity)?.let{terminal?.paste(it.toString())}},
-                        onSettings={showSettings=true},onDetails={showDetails=true},onDisconnect={Workspace.disconnect(this@MainActivity)},
+                        onSettings={showSettings=true},onDetails={showDetails=true},onDisconnect={requestDisconnect()},
                         trackpadEnabled=settings.terminalInputMode==TerminalInputMode.TRACKPAD,onToggleTrackpad={toggleTrackpad()},state=actionsMenu)
                 }
                 key(viewGeneration) { AndroidView(factory={TerminalView(it,Workspace.keyboardState).also {terminal=it}},update={Workspace.revision;it.setInteractionAllowed(allowInput);it.terminal.setTerminalFit(settings.terminalFit);it.terminal.setTerminalGestureDrag(settings.terminalGestureDrag);if(interactive)it.bind();it.setFontSize(settings.font,false);it.setFontFamily(settings.fontIds);it.terminal.setCellWidthScale(settings.cellWidth);it.setWorkspaceBackground(settings.background);it.setInputMode(settings.terminalInputMode,settings.terminalFit,settings.trackpad);it.modifierState=modifiers},modifier=Modifier.weight(1f).fillMaxWidth().clipToBounds()) }
@@ -163,6 +174,17 @@ class MainActivity:ComponentActivity() {
         if(showDetails && Workspace.connected)Workspace.profile?.let{profile->
             ConnectionDetailsDialog(profile){showDetails=false}
         }
+        if(showDisconnect)DisconnectConfirmationDialog(onDismiss={
+            if(disconnectGeneration==attempt.generation)disconnectGeneration=null
+        },onConfirm={
+            val requested=attempt.generation
+            val pending=disconnectGeneration==requested
+            if(pending)disconnectGeneration=null
+            // A queued click from an old dialog must never disconnect a newer attempt.
+            val current=Workspace.attempt
+            if(pending && requested==current.generation && current.phase==ConnectionPhase.RUNNING &&
+                Workspace.connected && Workspace.direct?.screen!=null)Workspace.disconnect(this@MainActivity)
+        })
 
     }
 }

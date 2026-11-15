@@ -46,7 +46,7 @@ class KeyboardFocusTest {
                 Column(Modifier.fillMaxSize()) {
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End) {
                         WorkspaceActionsMenu(onToggleKeyboard={view.toggleKeyboard()},onPaste={},
-                            onSettings={dialog.value="settings"},onDetails={dialog.value="details"},onDisconnect={},state=menu)
+                            onSettings={dialog.value="settings"},onDetails={dialog.value="details"},onDisconnect={dialog.value="disconnect"},state=menu)
                     }
                     if(workspaceActive.value)AndroidView(factory={context->LinearLayout(context).apply {
                         orientation=LinearLayout.VERTICAL
@@ -68,6 +68,7 @@ class KeyboardFocusTest {
                 "details"->AlertDialog(onDismissRequest={dialog.value=""},title={Text("连接详情")},
                     text={Text("test@example.test")},confirmButton={TextButton(onClick={dialog.value=""}){Text("完成")}})
                 "settings"->WorkspaceSettings(WorkspaceSettingsValue(),{},onDismiss={dialog.value=""})
+                "disconnect"->DisconnectConfirmationDialog(onDismiss={dialog.value=""},onConfirm={fail("Cancel must not disconnect")})
             }
         }}
         compose.waitUntil(5000){compose.runOnIdle{view.isAttachedToWindow && view.hasWindowFocus()}}
@@ -169,10 +170,10 @@ class KeyboardFocusTest {
         try {
             for(shown in listOf(false,true)){
                 if(shown){shortcut().performClick();waitIme(true)}
-                for(action in listOf("连接详情","设置")){
+                for(action in listOf("连接详情","设置","断开连接")){
                     compose.onNodeWithContentDescription("更多操作").performClick()
                     compose.onNodeWithText(action).performClick()
-                    compose.onNodeWithText(if(action=="设置")"取消" else "完成").performClick()
+                    compose.onNodeWithText(if(action=="连接详情")"完成" else "取消").performClick()
                     waitIme(shown)
                     compose.runOnIdle{assertEquals(shown,keyboardState.shown)}
                 }
