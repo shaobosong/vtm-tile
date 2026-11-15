@@ -226,9 +226,9 @@ class SettingsEditorTest {
         var saved=initial
         compose.setContent{MaterialTheme{WorkspaceSettings(initial,{saved=it},{})}}
         compose.onNode(hasTestTag("settings-row-0")).performScrollTo()
-        compose.onNode(hasText("上移") and hasAnyAncestor(hasTestTag("settings-row-0"))).assertIsNotEnabled()
+        compose.onNode(hasContentDescription("上移") and hasAnyAncestor(hasTestTag("settings-row-0"))).assertIsNotEnabled()
         compose.onNode(hasTestTag("settings-row-1")).performScrollTo()
-        compose.onNode(hasText("下移") and hasAnyAncestor(hasTestTag("settings-row-1"))).assertIsNotEnabled()
+        compose.onNode(hasContentDescription("下移") and hasAnyAncestor(hasTestTag("settings-row-1"))).assertIsNotEnabled()
         compose.onNode(hasTestTag("settings-row-0")).performScrollTo()
         val handleCenter=compose.onNodeWithContentDescription("拖动快捷行 1").fetchSemanticsNode().boundsInRoot.center
         val list=compose.onNodeWithTag("settings-list")
@@ -281,7 +281,7 @@ class SettingsEditorTest {
         var saved=initial
         compose.setContent{MaterialTheme{WorkspaceSettings(initial,{saved=it},{})}}
         compose.onNode(hasTestTag("settings-row-0")).performScrollTo()
-        compose.onNode(hasText("下移") and hasAnyAncestor(hasTestTag("settings-row-0"))).performClick()
+        compose.onNode(hasContentDescription("下移") and hasAnyAncestor(hasTestTag("settings-row-0"))).performClick()
         compose.onNodeWithText("保存").performClick()
         compose.runOnIdle{assertEquals(initial.layout.rows.reversed(),saved.layout.rows)}
     }
@@ -324,7 +324,7 @@ class SettingsEditorTest {
             .assert(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.StateDescription,"单次"))
         compose.runOnIdle{assertEquals(initial,saved)}
         compose.onNode(hasTestTag("settings-row-1")).performScrollTo()
-        compose.onNode(hasText("上移") and hasAnyAncestor(hasTestTag("settings-row-1"))).performClick()
+        compose.onNode(hasContentDescription("上移") and hasAnyAncestor(hasTestTag("settings-row-1"))).performClick()
         compose.onNodeWithText("保存").assertHeightIsAtLeast(48.dp).performClick()
         compose.runOnIdle{assertEquals(listOf("ctrl","tab"),saved.layout.rows[0])}
     }
