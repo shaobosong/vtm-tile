@@ -4,6 +4,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -12,22 +14,26 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
 private enum class SettingsRowAction(val label:String) { UP("上移"), DOWN("下移"), REMOVE("删除") }
+private val settingsRowActionSize=40.dp
 
 @Composable private fun SettingsRowActionButton(action:SettingsRowAction,enabled:Boolean,onClick:()->Unit) {
-    IconButton(onClick=onClick,enabled=enabled,modifier=Modifier.size(48.dp).semantics{contentDescription=action.label}) {
+    IconButton(onClick=onClick,enabled=enabled,modifier=Modifier.size(settingsRowActionSize).semantics{contentDescription=action.label}) {
         val ink=LocalContentColor.current
-        Canvas(Modifier.size(24.dp)) {
+        Canvas(Modifier.size(18.dp)) {
             scale(size.width/24f,size.height/24f,pivot=Offset.Zero) {
                 val path=Path().apply {
                     if(action==SettingsRowAction.REMOVE) {
@@ -51,9 +57,16 @@ private enum class SettingsRowAction(val label:String) { UP("上移"), DOWN("下
 
 @Composable internal fun SettingsRowHeader(index:Int,total:Int,enabled:Boolean,handle:Modifier,onUp:()->Unit,onDown:()->Unit,onRemove:()->Unit) {
     @Composable fun actions() {
-        SettingsRowActionButton(SettingsRowAction.UP,enabled && index>0,onUp)
-        SettingsRowActionButton(SettingsRowAction.DOWN,enabled && index<total-1,onDown)
-        SettingsRowActionButton(SettingsRowAction.REMOVE,enabled,onRemove)
+        val platform=LocalViewConfiguration.current
+        val compact=remember(platform){object:ViewConfiguration by platform {
+            override val minimumTouchTargetSize=DpSize(settingsRowActionSize,settingsRowActionSize)
+        }}
+        // Keep adjacent compact buttons from acquiring overlapping expanded touch areas.
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides settingsRowActionSize,LocalViewConfiguration provides compact) {
+            SettingsRowActionButton(SettingsRowAction.UP,enabled && index>0,onUp)
+            SettingsRowActionButton(SettingsRowAction.DOWN,enabled && index<total-1,onDown)
+            SettingsRowActionButton(SettingsRowAction.REMOVE,enabled,onRemove)
+        }
     }
     val title="第 ${index+1} 行"
     val measure=rememberTextMeasurer()
@@ -61,7 +74,7 @@ private enum class SettingsRowAction(val label:String) { UP("上移"), DOWN("下
     val gripWidth=with(density){measure.measure(AnnotatedString("⋮⋮"),MaterialTheme.typography.bodyLarge).size.width.toDp()}
     val titleWidth=with(density){measure.measure(AnnotatedString(title),MaterialTheme.typography.titleSmall).size.width.toDp()}
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val narrow=maxWidth<gripWidth+12.dp+titleWidth+8.dp+144.dp
+        val narrow=maxWidth<gripWidth+12.dp+titleWidth+8.dp+settingsRowActionSize*SettingsRowAction.entries.size
         Column {
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                 Text("⋮⋮",handle.padding(end=12.dp),style=MaterialTheme.typography.bodyLarge,color=MaterialTheme.colorScheme.outline)
