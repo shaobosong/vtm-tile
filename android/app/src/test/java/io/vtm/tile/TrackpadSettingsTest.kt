@@ -31,13 +31,13 @@ class TrackpadSettingsTest {
 
     @Test fun markerBoundsAndInvalidAnchorsUseSafeDefaults() {
         val invalid = DragMarkerSettings(sizePercent = Int.MIN_VALUE, image = "../cursor.png", anchorX = Float.NaN, anchorY = Float.POSITIVE_INFINITY).normalized()
-        assertEquals(50, invalid.sizePercent); assertNull(invalid.image)
+        assertEquals(10, invalid.sizePercent); assertNull(invalid.image)
         assertEquals(.5f, invalid.anchorX); assertEquals(.5f, invalid.anchorY)
         assertEquals(200, invalid.copy(sizePercent = Int.MAX_VALUE).normalized().sizePercent)
     }
 
     @Test fun markerSizeAndImageAnchorAreIndependentOfCursorSize() {
-        for (size in listOf(50, 100, 200)) {
+        for (size in listOf(10, 15, 45, 50, 100, 200)) {
             val marker = DragMarkerSettings(DragMarkerStyle.CUSTOM, size, markerImage, .25f, .75f)
             val geometry = dragMarkerGeometry(marker, 2f, 200, 100)
             val extent = 24f * size / 100f
@@ -82,7 +82,7 @@ class TrackpadSettingsTest {
     }
 
     @Test fun valuesAreBoundedAndImagesCannotAddressOtherFiles() {
-        assertEquals(50, TrackpadSettings(sizePercent = Int.MIN_VALUE).normalized().sizePercent)
+        assertEquals(10, TrackpadSettings(sizePercent = Int.MIN_VALUE).normalized().sizePercent)
         assertEquals(200, TrackpadSettings(sizePercent = Int.MAX_VALUE).normalized().sizePercent)
         assertEquals(105, TrackpadSettings(sizePercent = 103).normalized().sizePercent)
         val value = TrackpadSettings(image = "../other.png", hotspotX = Float.NaN, hotspotY = Float.POSITIVE_INFINITY).normalized()
@@ -91,8 +91,25 @@ class TrackpadSettingsTest {
         assertEquals(1f, value.copy(hotspotY = 2f).normalized().hotspotY)
     }
 
+    @Test fun smallSizesRoundTripIndependentlyAndInvalidInputsStayBounded() {
+        val cases = listOf(Int.MIN_VALUE to 10, -1 to 10, 0 to 10, 9 to 10, 10 to 10,
+            12 to 10, 13 to 15, 15 to 15, 45 to 45, 48 to 50, 50 to 50,
+            100 to 100, 200 to 200, 201 to 200, Int.MAX_VALUE to 200)
+        for ((raw, expected) in cases) {
+            val decoded = TrackpadSettings.decode("""{"size":$raw,"dragMarker":{"size":$raw}}""")
+            assertEquals(expected, decoded.sizePercent); assertEquals(expected, decoded.dragMarker.sizePercent)
+            val cursor = TrackpadSettings(cursorStyle = TrackpadCursorStyle.CUSTOM, sizePercent = raw,
+                image = image, hotspotX = .25f, hotspotY = .75f,
+                dragMarker = DragMarkerSettings(DragMarkerStyle.CUSTOM, 150, markerImage, .1f, .9f))
+            assertEquals(cursor.copy(sizePercent = expected), TrackpadSettings.decode(cursor.encode()))
+            val marker = cursor.copy(sizePercent = 150, dragMarker = cursor.dragMarker.copy(sizePercent = raw))
+            assertEquals(marker.copy(dragMarker = marker.dragMarker.copy(sizePercent = expected)),
+                TrackpadSettings.decode(marker.encode()))
+        }
+    }
+
     @Test fun customHotspotScalesWithFullImageIncludingTransparentMargins() {
-        for (percent in listOf(50, 100, 200)) {
+        for (percent in listOf(10, 15, 45, 50, 100, 200)) {
             val value = TrackpadSettings(cursorStyle = TrackpadCursorStyle.CUSTOM, sizePercent = percent, image = image, hotspotX = .25f, hotspotY = .75f)
             val geometry = cursorGeometry(value, 2f, 200, 100)
             val expected = 42f * percent / 100
@@ -104,9 +121,17 @@ class TrackpadSettingsTest {
     }
 
     @Test fun crosshairUsesCenterAndMissingCustomImageFallsBackToArrowGeometry() {
-        val cross = cursorGeometry(TrackpadSettings(cursorStyle = TrackpadCursorStyle.CROSSHAIR), 1f)
-        assertEquals(10.5f, cross.hotspotX); assertEquals(10.5f, cross.hotspotY)
-        assertEquals(cursorGeometry(TrackpadSettings(), 1f), cursorGeometry(TrackpadSettings(cursorStyle = TrackpadCursorStyle.CUSTOM), 1f))
+        for (percent in listOf(10, 15, 45, 50, 100, 200)) {
+            val value = TrackpadSettings(sizePercent = percent)
+            val cross = cursorGeometry(value.copy(cursorStyle = TrackpadCursorStyle.CROSSHAIR), 1f)
+            val extent = 21f * percent / 100f
+            assertEquals(extent, cross.width, .001f); assertEquals(extent, cross.height, .001f)
+            assertEquals(extent / 2, cross.hotspotX, .001f); assertEquals(extent / 2, cross.hotspotY, .001f)
+            val arrow = cursorGeometry(value, 1f)
+            assertEquals(extent * 14 / 21, arrow.width, .001f); assertEquals(extent, arrow.height, .001f)
+            assertEquals(0f, arrow.hotspotX); assertEquals(0f, arrow.hotspotY)
+            assertEquals(arrow, cursorGeometry(value.copy(cursorStyle = TrackpadCursorStyle.CUSTOM), 1f))
+        }
     }
 
     @Test fun draftHistoryRetainsImagesAndGroupsSizeAndHotspotGestures() {

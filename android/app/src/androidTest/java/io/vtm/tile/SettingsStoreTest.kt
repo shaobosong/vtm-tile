@@ -69,8 +69,8 @@ class SettingsStoreTest {
             assertEquals(DEFAULT_LINE_HEIGHT,store.load().lineHeight)
             assertEquals(DEFAULT_LINE_HEIGHT,store.preferences.getFloat("lineHeight",0f))
             assertEquals(TrackpadSettings(),store.load().trackpad)
-            val cursor=TrackpadSettings(TrackpadScrollDirection.TRADITIONAL,TrackpadCursorStyle.CUSTOM,150,"12345678-1234-1234-1234-123456789abc.png",.25f,.75f,
-                DragMarkerSettings(DragMarkerStyle.CUSTOM,175,"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.png",.1f,.9f))
+            val cursor=TrackpadSettings(TrackpadScrollDirection.TRADITIONAL,TrackpadCursorStyle.CUSTOM,10,"12345678-1234-1234-1234-123456789abc.png",.25f,.75f,
+                DragMarkerSettings(DragMarkerStyle.CUSTOM,15,"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.png",.1f,.9f))
             store.save(store.load().copy(trackpad=cursor))
             assertEquals(cursor,WorkspaceSettingsStore(isolated).load().trackpad)
             store.preferences.edit().putString("trackpad","broken").commit()

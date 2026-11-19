@@ -24,7 +24,7 @@ data class DragMarkerSettings(
     val anchorY: Float = .5f
 ) {
     fun normalized() = copy(
-        sizePercent = (sizePercent.coerceIn(50, 200) / 5f).roundToInt() * 5,
+        sizePercent = (sizePercent.coerceIn(10, 200) / 5f).roundToInt() * 5,
         image = image?.takeIf { TrackpadSettings.CURSOR_IMAGE_ID.matches(it) },
         anchorX = if (anchorX.isFinite()) anchorX.coerceIn(0f, 1f) else .5f,
         anchorY = if (anchorY.isFinite()) anchorY.coerceIn(0f, 1f) else .5f
@@ -53,7 +53,7 @@ data class TrackpadSettings(
 ) {
     val retainedImages get() = setOfNotNull(image, dragMarker.image)
     fun normalized() = copy(
-        sizePercent = ((sizePercent.coerceIn(50, 200) / 5f).roundToInt() * 5),
+        sizePercent = ((sizePercent.coerceIn(10, 200) / 5f).roundToInt() * 5),
         image = image?.takeIf { CURSOR_IMAGE_ID.matches(it) },
         hotspotX = hotspotX.let { if (it.isFinite()) it.coerceIn(0f, 1f) else 0f },
         hotspotY = hotspotY.let { if (it.isFinite()) it.coerceIn(0f, 1f) else 0f },

@@ -159,13 +159,13 @@ private enum class TrackpadImageTarget { CURSOR, MARKER }
         }, Modifier.testTag("trackpad-size-row"))
         SettingsDraftSlider(history, settings.sizePercent.toFloat(), { draft, value ->
             draft.copy(trackpad = draft.trackpad.copy(sizePercent = (value / 5f).roundToInt() * 5))
-        }, 50f..200f, 29, Modifier.fillMaxWidth().testTag("trackpad-size-slider"))
+        }, 10f..200f, 37, Modifier.fillMaxWidth().testTag("trackpad-size-slider"))
         SettingsSliderHeader("标记大小", "${settings.dragMarker.sizePercent}%", {
             history.edit { it.copy(trackpad = it.trackpad.copy(dragMarker = it.trackpad.dragMarker.copy(sizePercent = 100))) }
         }, Modifier.testTag("trackpad-marker-size-row"))
         SettingsDraftSlider(history, settings.dragMarker.sizePercent.toFloat(), { draft, value ->
             draft.copy(trackpad = draft.trackpad.copy(dragMarker = draft.trackpad.dragMarker.copy(sizePercent = (value / 5f).roundToInt() * 5)))
-        }, 50f..200f, 29, Modifier.fillMaxWidth().testTag("trackpad-marker-size-slider"))
+        }, 10f..200f, 37, Modifier.fillMaxWidth().testTag("trackpad-marker-size-slider"))
         error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
     }
     val editingBitmap = if (editTarget == TrackpadImageTarget.MARKER) markerBitmap else bitmap

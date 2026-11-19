@@ -136,22 +136,27 @@ class TrackpadSettingsUiTest {
         var open by mutableStateOf(true)
         compose.setContent{MaterialTheme{if(open)WorkspaceSettings(saved,{saved=it},{open=false})}}
         compose.onNodeWithTag("trackpad-marker-style-CROSSHAIR").performScrollTo().performClick().assertIsSelected()
-        compose.onNodeWithTag("trackpad-marker-size-slider").performScrollTo().performSemanticsAction(SemanticsActions.SetProgress){it(175f)}
+        compose.onNodeWithTag("trackpad-marker-size-slider").performScrollTo().performSemanticsAction(SemanticsActions.SetProgress){it(10f)}
         compose.runOnIdle{assertEquals(DragMarkerSettings(),saved.trackpad.dragMarker)}
         compose.onNodeWithContentDescription("撤销").performClick()
-        compose.onNodeWithTag("trackpad-marker-size-slider").performScrollTo().assert(SemanticsMatcher.expectValue(SemanticsProperties.ProgressBarRangeInfo,androidx.compose.ui.semantics.ProgressBarRangeInfo(100f,50f..200f,29)))
+        compose.onNodeWithTag("trackpad-marker-size-slider").performScrollTo().assert(SemanticsMatcher.expectValue(SemanticsProperties.ProgressBarRangeInfo,androidx.compose.ui.semantics.ProgressBarRangeInfo(100f,10f..200f,37)))
         compose.onNodeWithContentDescription("重做").performClick()
         compose.onNodeWithTag("trackpad-marker-size-row").performScrollTo().onChildren().filter(hasText("恢复默认")).onFirst().performClick()
         compose.onNodeWithTag("trackpad-marker-style-CROSSHAIR").assertIsSelected()
+        compose.onNodeWithTag("trackpad-marker-size-slider").assert(SemanticsMatcher.expectValue(SemanticsProperties.ProgressBarRangeInfo,androidx.compose.ui.semantics.ProgressBarRangeInfo(100f,10f..200f,37)))
         compose.onNodeWithText("取消").performClick()
         compose.runOnIdle{assertEquals(DragMarkerSettings(),saved.trackpad.dragMarker);open=true}
         compose.onNodeWithTag("trackpad-marker-style-RING").performScrollTo().performClick()
-        compose.onNodeWithTag("trackpad-marker-size-slider").performScrollTo().performSemanticsAction(SemanticsActions.SetProgress){it(150f)}
+        compose.onNodeWithTag("trackpad-marker-size-slider").performScrollTo().performSemanticsAction(SemanticsActions.SetProgress){it(10f)}
         compose.onNodeWithText("保存").performClick()
         compose.runOnIdle{
-            assertEquals(DragMarkerSettings(DragMarkerStyle.RING,150),saved.trackpad.dragMarker)
-            assertEquals(150,saved.trackpad.sizePercent);assertEquals(TrackpadCursorStyle.BLACK_ARROW,saved.trackpad.cursorStyle)
+            assertEquals(DragMarkerSettings(DragMarkerStyle.RING,10),saved.trackpad.dragMarker)
+            assertEquals(150,saved.trackpad.sizePercent);assertEquals(TrackpadCursorStyle.BLACK_ARROW,saved.trackpad.cursorStyle);open=true
         }
+        compose.onNodeWithTag("trackpad-marker-size-slider").performScrollTo().assert(SemanticsMatcher.expectValue(SemanticsProperties.ProgressBarRangeInfo,androidx.compose.ui.semantics.ProgressBarRangeInfo(10f,10f..200f,37)))
+        compose.onNodeWithTag("trackpad-marker-size-slider").performSemanticsAction(SemanticsActions.SetProgress){it(45f)}
+        compose.onNodeWithText("取消").performClick()
+        compose.runOnIdle{assertEquals(10,saved.trackpad.dragMarker.sizePercent);assertEquals(150,saved.trackpad.sizePercent)}
     }
 
     @Test fun directionStyleAndSizeAreDraftsWithUndoResetCancelAndSave() {
@@ -160,24 +165,29 @@ class TrackpadSettingsUiTest {
         compose.setContent { MaterialTheme { if (open) WorkspaceSettings(saved, { saved = it }, { open = false }) } }
         compose.onNodeWithTag("trackpad-direction-TRADITIONAL").performScrollTo().performClick().assertIsSelected()
         compose.onNodeWithTag("trackpad-style-CROSSHAIR").performScrollTo().performClick().assertIsSelected()
-        compose.onNodeWithTag("trackpad-size-slider").performScrollTo().performSemanticsAction(SemanticsActions.SetProgress) { it(175f) }
+        compose.onNodeWithTag("trackpad-size-slider").performScrollTo().performSemanticsAction(SemanticsActions.SetProgress) { it(10f) }
         compose.runOnIdle { assertEquals(TrackpadSettings(), saved.trackpad) }
         compose.onNodeWithContentDescription("撤销").performClick()
-        compose.onNodeWithTag("trackpad-size-slider").performScrollTo().assert(SemanticsMatcher.expectValue(SemanticsProperties.ProgressBarRangeInfo, androidx.compose.ui.semantics.ProgressBarRangeInfo(100f,50f..200f,29)))
+        compose.onNodeWithTag("trackpad-size-slider").performScrollTo().assert(SemanticsMatcher.expectValue(SemanticsProperties.ProgressBarRangeInfo, androidx.compose.ui.semantics.ProgressBarRangeInfo(100f,10f..200f,37)))
         compose.onNodeWithContentDescription("重做").performClick()
         compose.onNodeWithTag("trackpad-size-row").performScrollTo().onChildren().filter(hasText("恢复默认")).onFirst().performClick()
+        compose.onNodeWithTag("trackpad-size-slider").assert(SemanticsMatcher.expectValue(SemanticsProperties.ProgressBarRangeInfo, androidx.compose.ui.semantics.ProgressBarRangeInfo(100f,10f..200f,37)))
         compose.onNodeWithTag("trackpad-drag-preview").performScrollTo().performClick().assertIsOn()
         compose.onNodeWithText("取消").performClick()
         compose.runOnIdle { assertEquals(TrackpadSettings(), saved.trackpad); open = true }
         compose.onNodeWithTag("trackpad-direction-TRADITIONAL").performScrollTo().performClick()
         compose.onNodeWithTag("trackpad-style-BLACK_ARROW").performScrollTo().performClick()
-        compose.onNodeWithTag("trackpad-size-slider").performScrollTo().performSemanticsAction(SemanticsActions.SetProgress) { it(150f) }
+        compose.onNodeWithTag("trackpad-size-slider").performScrollTo().performSemanticsAction(SemanticsActions.SetProgress) { it(10f) }
         compose.onNodeWithText("保存").performClick()
         compose.runOnIdle {
             assertEquals(TrackpadScrollDirection.TRADITIONAL, saved.trackpad.scrollDirection)
             assertEquals(TrackpadCursorStyle.BLACK_ARROW, saved.trackpad.cursorStyle)
-            assertEquals(150, saved.trackpad.sizePercent); open = true
+            assertEquals(10, saved.trackpad.sizePercent); open = true
         }
+        compose.onNodeWithTag("trackpad-size-slider").performScrollTo().assert(SemanticsMatcher.expectValue(SemanticsProperties.ProgressBarRangeInfo, androidx.compose.ui.semantics.ProgressBarRangeInfo(10f,10f..200f,37)))
+        compose.onNodeWithTag("trackpad-size-slider").performSemanticsAction(SemanticsActions.SetProgress) { it(45f) }
+        compose.onNodeWithText("取消").performClick()
+        compose.runOnIdle { assertEquals(10, saved.trackpad.sizePercent); open = true }
         compose.onNodeWithTag("trackpad-drag-preview").performScrollTo().assertIsOff()
         compose.onNodeWithTag("input-mode-direct").performScrollTo().performClick()
         compose.onNodeWithTag("trackpad-settings").assertDoesNotExist()
