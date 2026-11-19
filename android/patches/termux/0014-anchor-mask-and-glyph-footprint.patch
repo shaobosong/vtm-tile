@@ -1,0 +1,187 @@
+--- /dev/null
++++ b/terminal-emulator/src/main/java/com/termux/terminal/GlyphFootprint.java
+@@ -0,0 +1,62 @@
++package com.termux.terminal;
++
++import java.util.ArrayList;
++import java.util.Collections;
++import java.util.List;
++
++/** Read-only display-cell ownership, independent of Android and input coordinates. */
++public final class GlyphFootprint {
++    private GlyphFootprint() {}
++    /** Visible row and half-open column interval. Returned spans never overlap. */
++    public static final class Span {
++        public final int row,left,right;
++        public Span(int row,int left,int right) { this.row=row;this.left=left;this.right=right; }
++    }
++
++    public static List<Span> at(TerminalBuffer buffer,int column,int row,int topRow,int columns,int rows) {
++        if (columns<=0 || rows<=0) return Collections.emptyList();
++        column=Math.max(0,Math.min(columns-1,column));row=Math.max(0,Math.min(rows-1,row));
++        if (buffer instanceof DirectScreen) return direct((DirectScreen)buffer,column,row,columns,rows);
++        if (buffer==null || column>=buffer.mColumns) return single(column,row);
++        int externalRow=row+topRow;
++        if (externalRow < -buffer.getActiveTranscriptRows() || externalRow>=buffer.mScreenRows) return single(column,row);
++        TerminalRow line=buffer.mLines[buffer.externalToInternalRow(externalRow)];
++        if (line==null) return single(column,row);
++        int offset=line.findStartOfColumn(column),left=column;
++        if (offset>=line.getSpaceUsed()) return single(column,row);
++        while (left>0 && line.findStartOfColumn(left-1)==offset) left--;
++        int point=Character.codePointAt(line.mText,offset,line.getSpaceUsed());
++        int width=Math.max(1,WcWidth.width(point));
++        return Collections.singletonList(new Span(row,left,Math.min(columns,left+width)));
++    }
++
++    private static List<Span> single(int column,int row) {
++        return Collections.singletonList(new Span(row,column,column+1));
++    }
++
++    private static List<Span> direct(DirectScreen screen,int column,int row,int columns,int rows) {
++        if (column>=screen.columns || row>=screen.rows) return single(column,row);
++        int index=row*screen.columns+column;
++        if (!screen.hasGlyph(index)) return single(column,row);
++        int width=screen.width(index),height=screen.height(index);
++        long originX=column-(long)screen.offsetX(index)+1,originY=row-(long)screen.offsetY(index)+1;
++        int left=(int)Math.max(0,originX),top=(int)Math.max(0,originY);
++        int right=(int)Math.min(Math.min(columns,screen.columns),originX+width);
++        int bottom=(int)Math.min(Math.min(rows,screen.rows),originY+height);
++        String text=screen.text(index);
++        List<Span> result=new ArrayList<>();
++        for (int y=top;y<bottom;y++) {
++            int start=-1;
++            for (int x=left;x<right;x++) {
++                int other=y*screen.columns+x;
++                boolean matches=screen.hasGlyph(other) && screen.width(other)==width && screen.height(other)==height
++                    && screen.offsetX(other)==x-originX+1 && screen.offsetY(other)==y-originY+1
++                    && text.equals(screen.text(other));
++                if (matches && start<0) start=x;
++                if (!matches && start>=0) { result.add(new Span(y,start,x));start=-1; }
++            }
++            if (start>=0) result.add(new Span(y,start,right));
++        }
++        return result.isEmpty()?single(column,row):result;
++    }
++}
+--- a/terminal-view/src/main/java/com/termux/view/AnchorCellMarker.java
++++ b/terminal-view/src/main/java/com/termux/view/AnchorCellMarker.java
+@@ -2,25 +2,17 @@
+ 
+ import android.graphics.Canvas;
+ import android.graphics.Paint;
+-import android.graphics.RectF;
+ 
+-/** Local overlay only: a hollow black/white cell outline and the original 3 dp point. */
+-final class AnchorCellMarker {
+-    private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+-    private final RectF frame=new RectF();
+-
+-    void draw(Canvas canvas,TapRegion cell,float x,float y,float density) {
+-        float stroke=Math.min(2f*density,Math.min(cell.width(),cell.height())/2f);
+-        if (stroke<=0f) return;
+-        int save=canvas.save();
+-        canvas.clipRect(cell.left,cell.top,cell.right,cell.bottom);
+-        float inset=stroke/2f;
+-        frame.set(cell.left+inset,cell.top+inset,cell.right-inset,cell.bottom-inset);
+-        paint.setStyle(Paint.Style.STROKE);
+-        paint.setStrokeWidth(stroke);paint.setColor(0xff000000);canvas.drawRect(frame,paint);
+-        paint.setStrokeWidth(stroke/2f);paint.setColor(0xffffffff);canvas.drawRect(frame,paint);
+-        canvas.restoreToCount(save);
+-        paint.setStyle(Paint.Style.FILL);
++/** Local translucent fill; the existing precise point is painted separately, once. */
++public final class AnchorCellMarker {
++    private final Paint paint=new Paint();
++    public void drawMask(Canvas canvas,TapRegion region,int argb) {
++        if ((argb>>>24)==0 || region.width()<=0 || region.height()<=0) return;
++        paint.setAntiAlias(false);paint.setColor(argb);
++        canvas.drawRect(region.left,region.top,region.right,region.bottom,paint);
++    }
++    public void drawPoint(Canvas canvas,float x,float y,float density) {
++        paint.setAntiAlias(true);
+         paint.setColor(0xff000000);canvas.drawCircle(x,y,1.5f*density,paint);
+         paint.setColor(0xffffffff);canvas.drawCircle(x,y,density,paint);
+     }
+--- /dev/null
++++ b/terminal-view/src/main/java/com/termux/view/AnchorMaskStyle.java
+@@ -0,0 +1,14 @@
++package com.termux.view;
++
++/** RGB and transparency stay independent, shared by settings, preview and terminal painting. */
++public final class AnchorMaskStyle {
++    public static final int DEFAULT_COLOR=0xff00bcd4;
++    public static final int DEFAULT_TRANSPARENCY=75;
++    private AnchorMaskStyle() {}
++    public static int color(int rgb) { return rgb | 0xff000000; }
++    public static int transparency(int percent) { return Math.max(0,Math.min(100,percent)); }
++    public static int argb(int rgb,int transparency) {
++        int alpha=((100-transparency(transparency))*255+50)/100;
++        return (alpha<<24) | (rgb & 0xffffff);
++    }
++}
+--- a/terminal-view/src/main/java/com/termux/view/TerminalView.java
++++ b/terminal-view/src/main/java/com/termux/view/TerminalView.java
+@@ -37,7 +37,11 @@
+ import androidx.annotation.Nullable;
+ import androidx.annotation.RequiresApi;
+ 
++import com.termux.terminal.GlyphFootprint;
+ import com.termux.terminal.KeyHandler;
++import java.util.ArrayList;
++import java.util.Collections;
++import java.util.List;
+ import com.termux.terminal.TerminalEmulator;
+ import com.termux.terminal.TerminalSession;
+ import com.termux.view.textselection.TextSelectionCursorController;
+@@ -88,6 +92,9 @@
+     private DragMagnifier mDragMagnifier;
+     private AnchorDragMenu mAnchorDragMenu;
+     private final AnchorCellMarker mAnchorCellMarker=new AnchorCellMarker();
++    private int mAnchorMaskColor=AnchorMaskStyle.DEFAULT_COLOR;
++    private int mAnchorMaskTransparency=AnchorMaskStyle.DEFAULT_TRANSPARENCY;
++    private int mAnchorMaskArgb=AnchorMaskStyle.argb(mAnchorMaskColor,mAnchorMaskTransparency);
+     private boolean mAnchorBackConsumed;
+     private int mTerminalMultiTapExpansionDp;
+     private String mSelectionExtraDelimiters = "";
+@@ -1312,9 +1319,11 @@
+ 
+             // render the text selection handles
+             renderTextSelection();
+-            TapRegion marker=getAnchorMarkerRegion();
+-            if (marker!=null) mAnchorCellMarker.draw(canvas,marker,anchorMarkerX(),anchorMarkerY(),
+-                getResources().getDisplayMetrics().density);
++            List<TapRegion> regions=getAnchorMarkerRegions();
++            if (!regions.isEmpty()) {
++                for (TapRegion region:regions) mAnchorCellMarker.drawMask(canvas,region,mAnchorMaskArgb);
++                mAnchorCellMarker.drawPoint(canvas,anchorMarkerX(),anchorMarkerY(),getResources().getDisplayMetrics().density);
++            }
+         }
+         // PixelCopy must sample the frame after terminal drawing, including updates under a still finger.
+         if (mDragMagnifier != null && !mMagnifierRefreshPosted) {
+@@ -1699,9 +1708,24 @@
+     private float anchorMarkerY() {
+         return clampGestureY(mDragState.isAdjustingAnchor()?mDragState.getTargetY():mDragState.getAnchorY());
+     }
+-    TapRegion getAnchorMarkerRegion() {
+-        if (mEmulator==null || (!mDragState.isAdjustingAnchor() && !mDragState.hasAnchor())) return null;
+-        return gestureRegion(getGestureCell(anchorMarkerX(),anchorMarkerY()));
++    List<TapRegion> getAnchorMarkerRegions() {
++        if (mEmulator==null || (!mDragState.isAdjustingAnchor() && !mDragState.hasAnchor())) return Collections.emptyList();
++        int[] cell=getGestureCell(anchorMarkerX(),anchorMarkerY());
++        List<TapRegion> regions=new ArrayList<>();
++        for (GlyphFootprint.Span span:GlyphFootprint.at(mEmulator.getScreen(),cell[0],cell[1],mTopRow,mEmulator.mColumns,mEmulator.mRows)) {
++            TapRegion first=gestureRegion(new int[]{span.left,span.row});
++            TapRegion last=gestureRegion(new int[]{span.right-1,span.row});
++            regions.add(new TapRegion(first.left,first.top,last.right,first.bottom));
++        }
++        return regions;
++    }
++
++    /** Appearance only: changing it must not cancel a click chain or a held drag. */
++    public void setTerminalAnchorMask(int color,int transparencyPercent) {
++        color=AnchorMaskStyle.color(color);transparencyPercent=AnchorMaskStyle.transparency(transparencyPercent);
++        if (mAnchorMaskColor==color && mAnchorMaskTransparency==transparencyPercent) return;
++        mAnchorMaskColor=color;mAnchorMaskTransparency=transparencyPercent;
++        mAnchorMaskArgb=AnchorMaskStyle.argb(color,transparencyPercent);invalidate();
+     }
+ 
+     private TapRegion gestureRegion(int[] cell) {

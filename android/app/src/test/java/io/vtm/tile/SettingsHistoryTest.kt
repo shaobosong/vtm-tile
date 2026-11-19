@@ -7,6 +7,41 @@ import kotlinx.coroutines.test.*
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SettingsHistoryTest {
+    @Test fun anchorMaskDraftHasIndependentColorTransparencyAndUndoHistory() {
+        val original=WorkspaceSettingsValue()
+        assertEquals(com.termux.view.AnchorMaskStyle.DEFAULT_COLOR,original.terminalAnchorMaskColor)
+        assertEquals(75,original.terminalAnchorMaskTransparencyPercent)
+        val h=SettingsDraftHistory(original)
+        h.edit{it.copy(terminalAnchorMaskColor=0xffffd54f.toInt())}
+        val token=h.begin()
+        h.preview(token){it.copy(terminalAnchorMaskTransparencyPercent=20)};h.commit(token)
+        assertEquals(original.background,h.current.background)
+        h.undo();assertEquals(75,h.current.terminalAnchorMaskTransparencyPercent)
+        h.undo();assertEquals(original,h.finish())
+        h.redo();h.redo()
+        h.edit{it.copy(terminalInputMode=TerminalInputMode.TRACKPAD,terminalLongPressMode=TerminalLongPressMode.DIRECT)}
+        val reopened=SettingsDraftHistory(h.finish())
+        assertEquals(0xffffd54f.toInt(),reopened.current.terminalAnchorMaskColor)
+        assertEquals(20,reopened.current.value.terminalAnchorMaskTransparencyPercent)
+        assertEquals(original.background,reopened.current.background)
+    }
+
+    @Test fun longPressModeIsADefaultedPersistentUndoableDraft() {
+        assertEquals(TerminalLongPressMode.DIRECT,TerminalLongPressMode.decode(null))
+        assertEquals(TerminalLongPressMode.DIRECT,TerminalLongPressMode.decode("unknown"))
+        assertEquals(TerminalLongPressMode.ANCHORED,TerminalLongPressMode.decode("anchored"))
+        val initial=WorkspaceSettingsValue(terminalGestureDrag=true)
+        val h=SettingsDraftHistory(initial)
+        h.edit{it.copy(terminalLongPressMode=TerminalLongPressMode.ANCHORED)}
+        assertEquals(TerminalLongPressMode.ANCHORED,h.current.value.terminalLongPressMode)
+        h.undo();assertEquals(initial,h.current.value)
+        h.redo();assertEquals(TerminalLongPressMode.ANCHORED,h.finish().terminalLongPressMode)
+        h.edit{it.copy(terminalInputMode=TerminalInputMode.TRACKPAD,terminalGestureDrag=false)}
+        val reopened=SettingsDraftHistory(h.finish())
+        assertEquals(TerminalLongPressMode.ANCHORED,reopened.current.terminalLongPressMode)
+        assertFalse(reopened.canUndo)
+    }
+
     @Test fun selectionBoundariesSurviveDraftHistoryModeChangesAndReset() {
         val saved=WorkspaceSettingsValue(terminalSelectionExtraDelimiters="/:")
         val history=SettingsDraftHistory(saved)

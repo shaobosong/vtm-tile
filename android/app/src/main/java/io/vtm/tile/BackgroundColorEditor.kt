@@ -25,9 +25,18 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import kotlin.math.*
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun BackgroundColorEditor(history:SettingsDraftHistory) {
-    val color=history.current.background.color
+    SettingsColorEditor(history,"background","背景色",backgroundPresets,{it.background.color},
+        {state,color->state.copy(background=state.background.copy(color=color))})
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable internal fun SettingsColorEditor(history:SettingsDraftHistory,tagPrefix:String,colorDescription:String,
+    presets:List<Pair<String,Int>>,readColor:(SettingsDraftSnapshot)->Int,
+    writeColor:(SettingsDraftSnapshot,Int)->SettingsDraftSnapshot) {
+    val color=readColor(history.current)
+    val currentReadColor by rememberUpdatedState(readColor)
+    val currentWriteColor by rememberUpdatedState(writeColor)
     var hsv by remember{mutableStateOf(BackgroundHsv().withColor(color))}
     LaunchedEffect(color){hsv=hsv.withColor(color)}
     val currentHsv by rememberUpdatedState(hsv)
@@ -39,29 +48,29 @@ import kotlin.math.*
     fun finishHex() {
         history.commit(hexToken);hexToken=null
         showError=parseBackgroundColor("#"+hex)==null
-        if(!showError)hex="%06X".format(history.current.background.color and 0xFFFFFF)
+        if(!showError)hex="%06X".format(currentReadColor(history.current) and 0xFFFFFF)
     }
     LaunchedEffect(color) {
         if(!focused || !history.isActive(hexToken)) {
             hex="%06X".format(color and 0xFFFFFF);showError=false
         }
     }
-    DisposableEffect(history){onDispose{history.commit(hexToken)}}
+    DisposableEffect(history,tagPrefix){onDispose{history.commit(hexToken)}}
     fun choose(value:Int) {
         focus.clearFocus()
-        history.edit{it.copy(background=it.background.copy(color=value))}
+        history.edit{currentWriteColor(it,value)}
     }
     fun chooseHsv(next:BackgroundHsv) { choose(next.color());hsv=next }
     Column(verticalArrangement=Arrangement.spacedBy(16.dp)) {
         val scroll=rememberScrollState()
-        val selectedPreset=backgroundPresets.indexOfFirst{it.second==color}
+        val selectedPreset=presets.indexOfFirst{it.second==color}
         val density=androidx.compose.ui.platform.LocalDensity.current
         LaunchedEffect(selectedPreset){if(selectedPreset>=0)scroll.animateScrollTo(with(density){(selectedPreset*54).dp.roundToPx()})}
         Row(Modifier.fillMaxWidth().horizontalScroll(scroll),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-            backgroundPresets.forEachIndexed{index,(name,value)->
+            presets.forEachIndexed{index,(name,value)->
                 TooltipBox(TooltipDefaults.rememberPlainTooltipPositionProvider(),tooltip={PlainTooltip{Text("$name · #%06X".format(value and 0xFFFFFF))}},state=rememberTooltipState()) {
-                    Box(Modifier.size(48.dp).testTag("background-swatch-$index")
-                        .semantics{contentDescription="$name 背景色";selected=color==value}
+                    Box(Modifier.size(48.dp).testTag("$tagPrefix-swatch-$index")
+                        .semantics{contentDescription="$name $colorDescription";selected=color==value}
                         .clickable{choose(value)},contentAlignment=Alignment.Center) {
                         Box(Modifier.fillMaxWidth().height(40.dp).clip(RoundedCornerShape(4.dp)).background(Color(value)),contentAlignment=Alignment.Center) {
                             if(color==value)Text("✓",color=if(Color(value).luminance()>.45f)Color.Black else Color.White)
@@ -73,7 +82,7 @@ import kotlin.math.*
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val wheelSize=(maxWidth*.47f).coerceIn(120.dp,152.dp)
             Row(horizontalArrangement=Arrangement.spacedBy(16.dp),verticalAlignment=Alignment.CenterVertically) {
-                Canvas(Modifier.size(wheelSize).testTag("background-color-wheel")
+                Canvas(Modifier.size(wheelSize).testTag("$tagPrefix-color-wheel")
                     .semantics {
                         contentDescription="色相与饱和度"
                         stateDescription="色相 ${hsv.hue.roundToInt()} 度，饱和度 ${(hsv.saturation*100).roundToInt()}%"
@@ -82,7 +91,7 @@ import kotlin.math.*
                             CustomAccessibilityAction("减少色相"){chooseHsv(currentHsv.copy(hue=(currentHsv.hue+350)%360));true},
                             CustomAccessibilityAction("增加饱和度"){chooseHsv(currentHsv.copy(saturation=(currentHsv.saturation+.1f).coerceAtMost(1f)));true},
                             CustomAccessibilityAction("减少饱和度"){chooseHsv(currentHsv.copy(saturation=(currentHsv.saturation-.1f).coerceAtLeast(0f)));true})
-                    }.pointerInput(history) {
+                    }.pointerInput(history,tagPrefix) {
                         awaitEachGesture {
                             val down=awaitFirstDown()
                             val radius=minOf(size.width,size.height)/2f-8.dp.toPx()
@@ -95,7 +104,7 @@ import kotlin.math.*
                                 val offset=(point-center)/radius
                                 val next=currentHsv.at(offset.x,offset.y)
                                 hsv=next
-                                history.preview(token){it.copy(background=it.background.copy(color=next.color()))}
+                                history.preview(token){currentWriteColor(it,next.color())}
                             }
                             down.consume();update(down.position)
                             var released=false
@@ -131,21 +140,21 @@ import kotlin.math.*
                             .background(Brush.horizontalGradient(listOf(Color.Black,Color(hsv.copy(value=1f).color())))))
                         SettingsDraftSlider(history,hsv.value,{state,v->
                             val next=currentHsv.copy(value=v);hsv=next
-                            state.copy(background=state.background.copy(color=next.color()))
-                        },0f..1f,0,Modifier.fillMaxWidth().testTag("background-brightness"),
+                            currentWriteColor(state,next.color())
+                        },0f..1f,0,Modifier.fillMaxWidth().testTag("$tagPrefix-brightness"),
                             SliderDefaults.colors(activeTrackColor=Color.Transparent,inactiveTrackColor=Color.Transparent))
                     }
                     OutlinedTextField(hex,{text->
                         hex=text.removePrefix("#").take(6);showError=false
                         if(!history.isActive(hexToken))hexToken=history.begin()
                         parseBackgroundColor("#"+hex)?.let{value->
-                            hexToken?.let{token->history.preview(token){it.copy(background=it.background.copy(color=value))}}
+                            hexToken?.let{token->history.preview(token){currentWriteColor(it,value)}}
                         }
                     },prefix={Text("#")},label={Text("HEX")},singleLine=true,isError=showError,
                         textStyle=MaterialTheme.typography.bodyMedium.copy(fontFamily=FontFamily.Monospace),
                         keyboardOptions=KeyboardOptions(imeAction=ImeAction.Done),
                         keyboardActions=KeyboardActions(onDone={finishHex();focus.clearFocus()}),
-                        modifier=Modifier.fillMaxWidth().testTag("background-color").onFocusChanged {
+                        modifier=Modifier.fillMaxWidth().testTag("$tagPrefix-color").onFocusChanged {
                             if(focused && !it.isFocused)finishHex()
                             focused=it.isFocused
                         })

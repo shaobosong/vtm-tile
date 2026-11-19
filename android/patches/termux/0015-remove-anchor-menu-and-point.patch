@@ -1,0 +1,166 @@
+--- a/terminal-view/src/main/java/com/termux/view/AnchorCellMarker.java
++++ b/terminal-view/src/main/java/com/termux/view/AnchorCellMarker.java
+@@ -3,7 +3,7 @@
+ import android.graphics.Canvas;
+ import android.graphics.Paint;
+ 
+-/** Local translucent fill; the existing precise point is painted separately, once. */
++/** Local translucent fill only. Operation indicators belong to the magnifier overlay. */
+ public final class AnchorCellMarker {
+     private final Paint paint=new Paint();
+     public void drawMask(Canvas canvas,TapRegion region,int argb) {
+@@ -11,9 +11,4 @@
+         paint.setAntiAlias(false);paint.setColor(argb);
+         canvas.drawRect(region.left,region.top,region.right,region.bottom,paint);
+     }
+-    public void drawPoint(Canvas canvas,float x,float y,float density) {
+-        paint.setAntiAlias(true);
+-        paint.setColor(0xff000000);canvas.drawCircle(x,y,1.5f*density,paint);
+-        paint.setColor(0xffffffff);canvas.drawCircle(x,y,density,paint);
+-    }
+ }
+--- a/terminal-view/src/main/java/com/termux/view/AnchorDragMenu.java
++++ /dev/null
+@@ -1,55 +0,0 @@
+-package com.termux.view;
+-
+-import android.graphics.Rect;
+-import android.view.ActionMode;
+-import android.view.Menu;
+-import android.view.MenuItem;
+-import android.view.View;
+-
+-/** Uses the same platform floating toolbar and content bounds as Copy/Apply. */
+-final class AnchorDragMenu extends ActionMode.Callback2 {
+-    private static final int CANCEL_DRAG=1;
+-    private final TerminalView owner;
+-    private final Runnable close;
+-    private final int column,row;
+-    private ActionMode actionMode;
+-    private boolean finishing,destroyed;
+-
+-    AnchorDragMenu(TerminalView owner,float x,float y,Runnable close) {
+-        this.owner=owner;this.close=close;
+-        int[] cell=owner.getGestureCell(x,y);column=cell[0];row=cell[1];
+-        ActionMode created=owner.startActionMode(this,ActionMode.TYPE_FLOATING);
+-        if (!destroyed) actionMode=created;
+-    }
+-
+-    @Override public boolean onCreateActionMode(ActionMode mode,Menu menu) {
+-        menu.add(Menu.NONE,CANCEL_DRAG,Menu.NONE,R.string.cancel_drag)
+-            .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM | MenuItem.SHOW_AS_ACTION_WITH_TEXT);
+-        return true;
+-    }
+-    @Override public boolean onPrepareActionMode(ActionMode mode,Menu menu) { return false; }
+-    @Override public boolean onActionItemClicked(ActionMode mode,MenuItem item) {
+-        if (item.getItemId()!=CANCEL_DRAG) return false;
+-        if (!finishing && mode==actionMode) close.run();
+-        return true;
+-    }
+-    @Override public void onGetContentRect(ActionMode mode,View view,Rect outRect) {
+-        if (owner.mEmulator==null) { outRect.setEmpty();return; }
+-        // Selection geometry uses transcript rows; the anchor stays at its visible cell.
+-        int transcriptRow=row+owner.getTopRow();
+-        owner.getTextSelectionCursorController().getToolbarContentRect(column,transcriptRow,column,transcriptRow,outRect);
+-    }
+-    @Override public void onDestroyActionMode(ActionMode mode) {
+-        if (destroyed) return;
+-        destroyed=true;actionMode=null;
+-        // Programmatic finish may follow a normal tap or begin a formal drag; preserve those states.
+-        if (!finishing) close.run();
+-    }
+-    boolean isAlive() { return actionMode!=null && !destroyed; }
+-    void hide() { if (actionMode!=null) actionMode.hide(-1); }
+-    void dismiss() {
+-        finishing=true;
+-        ActionMode mode=actionMode;actionMode=null;
+-        if (mode!=null) mode.finish();
+-    }
+-}
+--- a/terminal-view/src/main/java/com/termux/view/TerminalView.java
++++ b/terminal-view/src/main/java/com/termux/view/TerminalView.java
+@@ -90,7 +90,6 @@
+     private final Handler mDragHandler = new Handler(Looper.getMainLooper());
+     private final Runnable mDragLongPress = this::handleDragLongPress;
+     private DragMagnifier mDragMagnifier;
+-    private AnchorDragMenu mAnchorDragMenu;
+     private final AnchorCellMarker mAnchorCellMarker=new AnchorCellMarker();
+     private int mAnchorMaskColor=AnchorMaskStyle.DEFAULT_COLOR;
+     private int mAnchorMaskTransparency=AnchorMaskStyle.DEFAULT_TRANSPARENCY;
+@@ -138,22 +137,6 @@
+         if (mEnhancedTouch && mEmulator != null && mEmulator.isMouseDragTrackingActive())
+             mDragState.longPress(SystemClock.uptimeMillis());
+         syncDragMagnifier();
+-        syncAnchoredDragUi();
+-    }
+-    private void dismissAnchorDragMenu() {
+-        AnchorDragMenu menu=mAnchorDragMenu;mAnchorDragMenu=null;
+-        if (menu!=null) menu.dismiss();
+-    }
+-    private void syncAnchoredDragUi() {
+-        if (mDragState.isAnchorWaiting() && isAttachedToWindow() && isShown() && hasWindowFocus() && hasFocus()) {
+-            if (mAnchorDragMenu==null) {
+-                AnchorDragMenu menu=new AnchorDragMenu(this,mDragState.getAnchorX(),mDragState.getAnchorY(),this::cancelAnchoredDrag);
+-                if (menu.isAlive() && mDragState.isAnchorWaiting()) mAnchorDragMenu=menu;
+-                else { menu.dismiss();cancelAnchoredDrag(); }
+-            }
+-        } else if (mDragState.isAnchorPending()) {
+-            if (mAnchorDragMenu!=null) mAnchorDragMenu.hide();
+-        } else dismissAnchorDragMenu();
+         invalidate();
+     }
+     /** Keep track of where mouse touch event started which we report as mouse scroll. */
+@@ -834,7 +817,6 @@
+                 mGestureRecognizer.setLongPressEnabled(!mEnhancedTouch);
+                 if (mEnhancedTouch) {
+                     mScroller.abortAnimation(); requestFocus();
+-                    if (mAnchorDragMenu!=null) mAnchorDragMenu.hide();
+                     if (mDragState.isAnchorWaiting()) mGestureRecognizer.cancelTapHistory(event);
+                     mDragTouchX = event.getX(); mDragTouchY = event.getY();
+                     int[] cell = getGestureCell(event);
+@@ -863,7 +845,7 @@
+                         cancelGestureDrag(); break;
+                 }
+                 syncDragMagnifier();
+-                syncAnchoredDragUi();
++                invalidate();
+             }
+         }
+         if (isSelectingText()) {
+@@ -1322,7 +1304,6 @@
+             List<TapRegion> regions=getAnchorMarkerRegions();
+             if (!regions.isEmpty()) {
+                 for (TapRegion region:regions) mAnchorCellMarker.drawMask(canvas,region,mAnchorMaskArgb);
+-                mAnchorCellMarker.drawPoint(canvas,anchorMarkerX(),anchorMarkerY(),getResources().getDisplayMetrics().density);
+             }
+         }
+         // PixelCopy must sample the frame after terminal drawing, including updates under a still finger.
+@@ -1767,7 +1748,6 @@
+     public void cancelGestureDrag() {
+         mDragHandler.removeCallbacks(mDragLongPress);
+         dismissDragMagnifier();
+-        dismissAnchorDragMenu();
+         mDragState.cancel(); mScroller.abortAnimation(); resetScrollGesture(true);
+         invalidate();
+         // Suppress the rest of this gesture until the next DOWN.
+--- a/terminal-view/src/main/java/com/termux/view/textselection/TextSelectionCursorController.java
++++ b/terminal-view/src/main/java/com/termux/view/textselection/TextSelectionCursorController.java
+@@ -209,8 +209,8 @@
+         }, ActionMode.TYPE_FLOATING);
+     }
+ 
+-    /** Shared by the selection toolbar and the single-cell anchor toolbar; creates no selection. */
+-    public void getToolbarContentRect(int column1,int row1,int column2,int row2,Rect outRect) {
++    /** Content bounds for the floating text-selection toolbar. */
++    private void getToolbarContentRect(int column1,int row1,int column2,int row2,Rect outRect) {
+         int x1 = terminalView.getPointX(column1);
+         int x2 = terminalView.getPointX(column2 + 1);
+         int y1 = terminalView.getPointY(row1);
+--- a/terminal-view/src/main/res/values/strings.xml
++++ b/terminal-view/src/main/res/values/strings.xml
+@@ -3,5 +3,4 @@
+   <string name="copy_text">Copy</string>
+   <string name="text_selection_more">More…</string>
+   <string name="send_selection">Apply</string>
+-  <string name="cancel_drag">Cancel Drag</string>
+ </resources>

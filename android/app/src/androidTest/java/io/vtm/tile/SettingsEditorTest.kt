@@ -13,6 +13,74 @@ import org.junit.Test
 /** Draft editing and touch tests only. No terminal session or native process is created. */
 class SettingsEditorTest {
     @get:Rule val compose=createComposeRule()
+    @Test fun anchorMaskColorAndTransparencyAreIndependentUndoableSavedDrafts() {
+        val background=WorkspaceBackground(mode="color",color=0xff123456.toInt())
+        var saved=WorkspaceSettingsValue(terminalGestureDrag=true,background=background)
+        var open by mutableStateOf(true)
+        compose.setContent{MaterialTheme{if(open)WorkspaceSettings(saved,{saved=it},{open=false})}}
+        compose.onNodeWithTag("anchor-mask-settings").assertDoesNotExist()
+        compose.onNodeWithTag("long-press-anchored").performScrollTo().performClick()
+        compose.onNodeWithTag("anchor-mask-color").performScrollTo().performTextReplacement("FF0000")
+        compose.onNodeWithTag("anchor-mask-color").performImeAction()
+        compose.onNodeWithTag("anchor-mask-transparency").performScrollTo()
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress){it(40f)}
+        fun preview(color:String,percent:Int) {
+            compose.onNodeWithTag("anchor-mask-preview").performScrollTo().assert(SemanticsMatcher.expectValue(
+                androidx.compose.ui.semantics.SemanticsProperties.StateDescription,"#$color · 透明度 $percent%"))
+        }
+        preview("FF0000",40)
+        compose.runOnIdle{assertEquals(background,saved.background);assertEquals(75,saved.terminalAnchorMaskTransparencyPercent)}
+        compose.onNodeWithContentDescription("撤销").performClick();preview("FF0000",75)
+        compose.onNodeWithContentDescription("撤销").performClick();preview("00BCD4",75)
+        compose.onNodeWithContentDescription("重做").performClick()
+        compose.onNodeWithContentDescription("重做").performClick();preview("FF0000",40)
+        compose.onNodeWithTag("anchor-mask-reset").performScrollTo().performClick();preview("00BCD4",75)
+        compose.onNodeWithContentDescription("撤销").performClick();preview("FF0000",40)
+        compose.onNodeWithTag("long-press-direct").performScrollTo().performClick()
+        compose.onNodeWithTag("anchor-mask-settings").assertDoesNotExist()
+        compose.onNodeWithTag("long-press-anchored").performClick();preview("FF0000",40)
+        compose.onNodeWithText("保存").performClick()
+        compose.runOnIdle{
+            assertEquals(background,saved.background);assertEquals(0xffff0000.toInt(),saved.terminalAnchorMaskColor)
+            assertEquals(40,saved.terminalAnchorMaskTransparencyPercent);open=true
+        }
+        compose.onNodeWithTag("anchor-mask-color").performScrollTo().performTextReplacement("00FF00")
+        compose.onNodeWithTag("anchor-mask-color").performImeAction()
+        compose.onNodeWithText("取消").performClick()
+        compose.runOnIdle{assertEquals(0xffff0000.toInt(),saved.terminalAnchorMaskColor);assertEquals(background,saved.background)}
+    }
+
+    @Test fun longPressModesAreConditionalUndoableResettableSavedDrafts() {
+        var saved=WorkspaceSettingsValue()
+        var open by mutableStateOf(true)
+        compose.setContent{MaterialTheme{if(open)WorkspaceSettings(saved,{saved=it},{open=false})}}
+        compose.onNodeWithTag("long-press-settings").assertDoesNotExist()
+        compose.onNodeWithTag("terminal-gesture-drag-switch").performScrollTo().performClick()
+        compose.onNodeWithTag("long-press-direct").performScrollTo().assertIsSelected()
+        compose.onNodeWithTag("long-press-anchored").performClick().assertIsSelected()
+        compose.runOnIdle{assertEquals(TerminalLongPressMode.DIRECT,saved.terminalLongPressMode)}
+        compose.onNodeWithContentDescription("撤销").performClick()
+        compose.onNodeWithTag("long-press-direct").assertIsSelected()
+        compose.onNodeWithContentDescription("重做").performClick()
+        compose.onNodeWithTag("long-press-anchored").assertIsSelected()
+        compose.onNodeWithTag("long-press-reset").performClick()
+        compose.onNodeWithTag("long-press-direct").assertIsSelected()
+        compose.onNodeWithContentDescription("撤销").performClick()
+        compose.onNodeWithTag("input-mode-trackpad").performScrollTo().performClick()
+        compose.onNodeWithTag("long-press-settings").assertDoesNotExist()
+        compose.onNodeWithTag("input-mode-direct").performClick()
+        compose.onNodeWithTag("terminal-gesture-drag-switch").performScrollTo().performClick()
+        compose.onNodeWithTag("long-press-settings").assertDoesNotExist()
+        compose.onNodeWithTag("terminal-gesture-drag-switch").performClick()
+        compose.onNodeWithTag("long-press-anchored").performScrollTo().assertIsSelected()
+        compose.onNodeWithText("保存").performClick()
+        compose.runOnIdle{assertEquals(TerminalLongPressMode.ANCHORED,saved.terminalLongPressMode);open=true}
+        compose.onNodeWithTag("long-press-anchored").performScrollTo().assertIsSelected()
+        compose.onNodeWithTag("long-press-direct").performClick()
+        compose.onNodeWithText("取消").performClick()
+        compose.runOnIdle{assertEquals(TerminalLongPressMode.ANCHORED,saved.terminalLongPressMode)}
+    }
+
     @Test fun selectionBoundariesAreConditionalPersistentDraftsAndAlwaysKeepSpace() {
         var saved=WorkspaceSettingsValue()
         var open by mutableStateOf(true)

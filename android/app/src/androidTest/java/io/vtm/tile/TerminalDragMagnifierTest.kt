@@ -17,6 +17,8 @@ import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import com.termux.terminal.TerminalEmulator
 import com.termux.terminal.TerminalOutput
+import com.termux.view.TapRegion
+import com.termux.view.GestureDragState
 import com.termux.view.TerminalView
 import org.junit.After
 import org.junit.Assert.*
@@ -109,6 +111,221 @@ class TerminalDragMagnifierTest {
         (field("mDragLongPress") as Runnable).run()
         assertNotNull(magnifier())
         return down
+    }
+
+    private fun dragState()=field("mDragState") as GestureDragState
+    @Suppress("UNCHECKED_CAST")
+    private fun markerRegions()=TerminalView::class.java.getDeclaredMethod("getAnchorMarkerRegions")
+        .apply{isAccessible=true}.invoke(view) as List<TapRegion>
+    private fun markerRegion()=markerRegions().firstOrNull()
+    private fun assertMarkerCell(column:Int,row:Int) {
+        val region=markerRegion()!!
+        assertEquals(view.getPointX(column).toFloat().coerceAtLeast(0f),region.left,1f)
+        assertEquals(view.getPointY(row).toFloat().coerceAtLeast(0f),region.top,1f)
+        assertEquals(view.getPointX(column+1).toFloat().coerceAtMost(view.width.toFloat()),region.right,1f)
+        assertEquals(view.getPointY(row+1).toFloat().coerceAtMost(view.height.toFloat()),region.bottom,1f)
+    }
+
+    private fun anchorPoint():Long {
+        view.setTerminalLongPressAnchored(true)
+        val down=startLongPress()
+        assertTrue(dragState().isAdjustingAnchor());assertTrue(events.isEmpty())
+        touch(MotionEvent.ACTION_UP,down,SystemClock.uptimeMillis())
+        assertTrue(dragState().isAnchorWaiting());assertNull(magnifier())
+        return down
+    }
+
+    @Test fun maskCoversWholeWideGlyphsAndAppearanceChangesNeverCancelAnAnchorOrDrag() {
+        scenario.onActivity {
+            append("\u001b[H中😀e\u0301")
+            view.setTerminalLongPressAnchored(true)
+            val x=(view.getPointX(1)+view.getPointX(2))/2f
+            val y=(view.getPointY(0)+view.getPointY(1))/2f
+            val down=SystemClock.uptimeMillis()-ViewConfiguration.getLongPressTimeout()-10L
+            touch(MotionEvent.ACTION_DOWN,down,x=x,y=y);(field("mDragLongPress") as Runnable).run()
+            val region=markerRegion()!!
+            assertEquals(view.getPointX(0).toFloat(),region.left,1f)
+            assertEquals(view.getPointX(2).toFloat(),region.right,1f)
+            touch(MotionEvent.ACTION_UP,down,SystemClock.uptimeMillis(),x,y)
+            val source=dragState().anchorX
+            view.setTerminalAnchorMask(0xffffd54f.toInt(),40)
+            assertTrue(dragState().isAnchorWaiting());assertTrue(events.isEmpty())
+            assertEquals(source,dragState().anchorX,0f)
+            val next=SystemClock.uptimeMillis()-ViewConfiguration.getLongPressTimeout()-10L
+            touch(MotionEvent.ACTION_DOWN,next,x=view.width*.8f,y=view.height*.8f)
+            (field("mDragLongPress") as Runnable).run()
+            val before=events.toList();val lens=magnifier()
+            view.setTerminalAnchorMask(0xff42a5f5.toInt(),100)
+            assertTrue(dragState().isDragging());assertEquals(before,events);assertSame(lens,magnifier())
+            assertEquals(source,dragState().anchorX,0f)
+            touch(MotionEvent.ACTION_UP,next,SystemClock.uptimeMillis(),view.width*.8f,view.height*.8f)
+            assertNull(markerRegion());assertEquals("0:6,3:false",events.last())
+        }
+    }
+
+    @Test fun directMultilineMaskUsesVisibleMatchingFragmentsAndLeavesHoles() {
+        scenario.onActivity {
+            val text=Array(32){""};val widths=IntArray(32){1};val heights=IntArray(32){1}
+            val xs=IntArray(32);val ys=IntArray(32)
+            for(row in 1..2)for(col in 1..3) {
+                val i=row*8+col;text[i]="大";widths[i]=3;heights[i]=2;xs[i]=col;ys[i]=row
+            }
+            text[10]="";xs[10]=0 // One fragment was overwritten.
+            emulator.setDirectScreen(DirectVtScreen(8,4,text,IntArray(32){Color.WHITE},IntArray(32){Color.BLACK},IntArray(32),widths,heights,xs,ys))
+            view.onScreenUpdated();view.setTerminalLongPressAnchored(true)
+            val down=SystemClock.uptimeMillis()-ViewConfiguration.getLongPressTimeout()-10L
+            val x=(view.getPointX(1)+view.getPointX(2))/2f
+            val y=(view.getPointY(1)+view.getPointY(2))/2f
+            touch(MotionEvent.ACTION_DOWN,down,x=x,y=y);(field("mDragLongPress") as Runnable).run()
+            val regions=markerRegions()
+            assertEquals(3,regions.size)
+            assertEquals(view.getPointX(1).toFloat(),regions[0].left,0f)
+            assertEquals(view.getPointX(2).toFloat(),regions[0].right,0f)
+            assertEquals(view.getPointX(3).toFloat(),regions[1].left,0f)
+            assertEquals(view.getPointX(4).toFloat(),regions[1].right,0f)
+            assertEquals(view.getPointY(2).toFloat(),regions[2].top,0f)
+            assertEquals(view.getPointX(4).toFloat(),regions[2].right,0f)
+            assertTrue(events.isEmpty())
+            view.cancelGestureDrag();assertTrue(markerRegions().isEmpty())
+        }
+    }
+
+    @Test fun anchorAdjustmentUsesTheFinalClippedCellWithoutSendingInput() {
+        scenario.onActivity {
+            view.setTerminalLongPressAnchored(true)
+            val down=startLongPress()
+            assertMarkerCell(3,1)
+            touch(MotionEvent.ACTION_MOVE,down,SystemClock.uptimeMillis(),view.width+100f,view.height+100f)
+            assertNotNull(magnifier());assertTrue(events.isEmpty());assertMarkerCell(7,3)
+            touch(MotionEvent.ACTION_UP,down,SystemClock.uptimeMillis(),view.width+100f,view.height+100f)
+            assertEquals(view.width-1f,dragState().anchorX,0f)
+            assertEquals(view.height-1f,dragState().anchorY,0f)
+            assertTrue(events.isEmpty());assertNull(magnifier());assertMarkerCell(7,3)
+            assertFalse(view.isSelectingText)
+            assertTrue(view.cancelAnchoredDrag())
+            assertNull(markerRegion());assertTrue(events.isEmpty())
+            startLongPress();assertTrue(dragState().isAdjustingAnchor());assertTrue(events.isEmpty())
+        }
+    }
+
+    @Test fun waitingTapCancelsTheAnchorAndPreservesDoubleAndTripleClicks() {
+        scenario.onActivity {
+            anchorPoint()
+            val base=SystemClock.uptimeMillis()
+            for(offset in listOf(10L,60L,110L)) {
+                touch(MotionEvent.ACTION_DOWN,base+offset)
+                touch(MotionEvent.ACTION_UP,base+offset,base+offset+10)
+                assertNull(markerRegion());assertNull(magnifier())
+                assertFalse(dragState().hasAnchoredDrag())
+            }
+            assertEquals(List(3){listOf("0:3,1:true","0:3,1:false")}.flatten(),events)
+        }
+    }
+
+    @Test fun waitingSwipeStillCancelsTheAnchorAndScrollsWithoutSendingAClick() {
+        scenario.onActivity {
+            anchorPoint()
+            val base=SystemClock.uptimeMillis()
+            touch(MotionEvent.ACTION_DOWN,base)
+            touch(MotionEvent.ACTION_MOVE,base,base+20,y=view.height*.8f)
+            assertTrue(dragState().isScrolling());assertFalse(dragState().hasAnchoredDrag())
+            assertNull(markerRegion());assertNull(magnifier())
+            assertTrue(events.any{it.startsWith("65:") || it.startsWith("64:")})
+            touch(MotionEvent.ACTION_UP,base,base+30,y=view.height*.8f)
+            assertFalse(events.any{it.startsWith("0:") || it.startsWith("32:")})
+        }
+    }
+
+    @Test fun normalDoubleTapDraggingAfterCancelingTheAnchorUsesItsNewFirstCell() {
+        scenario.onActivity {
+            anchorPoint()
+            val base=SystemClock.uptimeMillis()
+            val bx=(view.getPointX(1)+view.getPointX(2))/2f
+            val by=(view.getPointY(1)+view.getPointY(2))/2f
+            touch(MotionEvent.ACTION_DOWN,base,x=bx,y=by)
+            touch(MotionEvent.ACTION_UP,base,base+10,x=bx,y=by)
+            touch(MotionEvent.ACTION_DOWN,base+50,x=bx,y=by)
+            assertNotNull(magnifier());assertNull(markerRegion())
+            val dx=(view.getPointX(2)-view.getPointX(1)).toFloat()
+            touch(MotionEvent.ACTION_MOVE,base+50,base+60,x=bx+dx,y=by)
+            touch(MotionEvent.ACTION_UP,base+50,base+70,x=bx+dx,y=by)
+            assertEquals(listOf("0:1,1:true","0:1,1:false","0:1,1:true","32:2,1:true","0:2,1:false"),events)
+        }
+    }
+
+    @Test fun markerFollowsAdjustmentThenStaysAtTheSourceForNaturalAndFittedGrids() {
+        scenario.onActivity {
+            for(fit in listOf(false,true)) {
+                view.cancelGestureDrag();events.clear();view.setTerminalFit(fit)
+                view.setCellWidthScale(.8f);view.setLineHeight(1.8f);view.setTerminalLongPressAnchored(true)
+                fun centerX(col:Int)=(view.getPointX(col)+view.getPointX(col+1))/2f
+                fun centerY(row:Int)=(view.getPointY(row)+view.getPointY(row+1))/2f
+                val down=SystemClock.uptimeMillis()-ViewConfiguration.getLongPressTimeout()-10L
+                touch(MotionEvent.ACTION_DOWN,down,x=centerX(2),y=centerY(1))
+                (field("mDragLongPress") as Runnable).run();assertMarkerCell(2,1)
+                touch(MotionEvent.ACTION_MOVE,down,SystemClock.uptimeMillis(),centerX(3),centerY(2))
+                assertMarkerCell(3,2)
+                touch(MotionEvent.ACTION_UP,down,SystemClock.uptimeMillis(),centerX(3),centerY(2))
+                assertMarkerCell(3,2)
+                val next=SystemClock.uptimeMillis()-ViewConfiguration.getLongPressTimeout()-10L
+                touch(MotionEvent.ACTION_DOWN,next,x=centerX(6),y=centerY(0))
+                (field("mDragLongPress") as Runnable).run()
+                assertTrue(dragState().isDragging());assertMarkerCell(3,2)
+                touch(MotionEvent.ACTION_UP,next,SystemClock.uptimeMillis(),centerX(6),centerY(0))
+                assertNull(markerRegion());assertNull(magnifier())
+            }
+        }
+    }
+
+    @Test fun anchorCancellationAndBackConsumeOnceWithoutChangingTheSavedMode() {
+        scenario.onActivity {
+            anchorPoint()
+            val time=SystemClock.uptimeMillis()
+            assertTrue(view.onKeyPreIme(KeyEvent.KEYCODE_BACK,KeyEvent(time,time,KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_BACK,0)))
+            assertTrue(view.onKeyPreIme(KeyEvent.KEYCODE_BACK,KeyEvent(time,time,KeyEvent.ACTION_UP,KeyEvent.KEYCODE_BACK,0)))
+            assertFalse(view.cancelAnchoredDrag());assertTrue(events.isEmpty())
+            startLongPress();assertTrue(dragState().isAdjustingAnchor());assertTrue(events.isEmpty())
+        }
+    }
+
+    @Test fun anchorStagesClearOnGeometryReportingAndLifecycleInterruptions() {
+        scenario.onActivity {
+            val interruptions=listOf<()->Unit>(
+                {view.clearFocus();view.requestFocus()},
+                {view.setTerminalGestureDrag(false)},
+                {view.setTerminalLongPressAnchored(false)},
+                {view.setTerminalMultiTapExpansionDp(7)},
+                {view.setTextSize(28)},
+                {append("\u001b[?1002l");view.onScreenUpdated()},
+                {view.onWindowFocusChanged(false)},
+                {view.dispatchWindowVisibilityChanged(View.GONE)},
+                {touch(MotionEvent.ACTION_POINTER_DOWN,SystemClock.uptimeMillis())},
+                {touch(MotionEvent.ACTION_CANCEL,SystemClock.uptimeMillis())},
+                {touch(MotionEvent.ACTION_DOWN,SystemClock.uptimeMillis(),source=InputDevice.SOURCE_MOUSE)}
+            )
+            for(interrupt in interruptions) {
+                view.cancelGestureDrag();events.clear();view.setTerminalGestureDrag(true)
+                view.setTerminalMultiTapExpansionDp(0);view.setTextSize(20)
+                append("\u001b[?1002h");view.dispatchWindowVisibilityChanged(View.VISIBLE);view.requestFocus()
+                anchorPoint();interrupt()
+                assertFalse(dragState().hasAnchoredDrag());assertNull(magnifier())
+                assertFalse(events.any{it=="cancel"}) // Local anchors never press the remote button.
+            }
+        }
+    }
+
+    @Test fun interruptingFormalAnchoredDragReleasesExactlyOnce() {
+        scenario.onActivity {
+            anchorPoint()
+            val down=SystemClock.uptimeMillis()-ViewConfiguration.getLongPressTimeout()-10L
+            touch(MotionEvent.ACTION_DOWN,down,x=view.width*.8f,y=view.height*.8f)
+            (field("mDragLongPress") as Runnable).run()
+            assertEquals(listOf("0:3,1:true","32:6,3:true"),events)
+            assertTrue(view.cancelAnchoredDrag());assertFalse(view.cancelAnchoredDrag())
+            touch(MotionEvent.ACTION_UP,down,SystemClock.uptimeMillis(),view.width*.8f,view.height*.8f)
+            assertEquals(listOf("0:3,1:true","32:6,3:true","cancel"),events)
+            assertNull(magnifier())
+        }
     }
 
     @Test fun longPressShowsBeforeMovementAndReleasePreservesMouseSequence() {

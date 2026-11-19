@@ -20,7 +20,8 @@ import androidx.core.view.WindowInsetsAnimationCompat
 internal class WorkspaceKeyboardController(
     private val editor:View,
     val state:WorkspaceKeyboardState,
-    private val readAllowed:()->Boolean={true}
+    private val readAllowed:()->Boolean={true},
+    private val cancelGesture:()->Boolean={false}
 ) {
     private var attached=false
     private var window:Window?=null
@@ -155,7 +156,7 @@ internal class WorkspaceKeyboardController(
         if(event.action==KeyEvent.ACTION_UP && !event.isCanceled)handleBack()
         return true
     }
-    private fun handleBack(){val dismiss=dismissMenu;if(dismiss!=null)dismiss()else state.request(false)}
+    private fun handleBack(){if(cancelGesture())return;val dismiss=dismissMenu;if(dismiss!=null)dismiss()else state.request(false)}
     private fun updateBackCallback() {
         if(Build.VERSION.SDK_INT<33)return
         val dispatcher=window?.onBackInvokedDispatcher?:return

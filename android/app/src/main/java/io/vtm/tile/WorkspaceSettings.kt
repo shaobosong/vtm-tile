@@ -50,6 +50,7 @@ private data class DropTarget(val row:String,val key:String?,val bounds:Rect)
 @Composable fun WorkspaceSettings(value:WorkspaceSettingsValue,onSave:(WorkspaceSettingsValue)->Unit,onDismiss:()->Unit,previewWidth:Dp?=null,terminalViewport:androidx.compose.ui.unit.IntSize?=null) {
     val history=remember{SettingsDraftHistory(value)}
     val draft=history.current.value
+    val previewBitmap=rememberTerminalPreviewBackground(draft.background)
     val editor=history.current.editor
     var fontLoading by remember{mutableStateOf(false)}
     var cursorLoading by remember{mutableStateOf(false)}
@@ -154,7 +155,7 @@ private data class DropTarget(val row:String,val key:String?,val bounds:Rect)
                             Text("主题",style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.primary)
                             Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {listOf("system" to "跟随系统","light" to "浅色","dark" to "深色").forEach{(id,label)->FilterChip(draft.theme==id,{history.edit{it.copy(theme=id)}},label={Text(label)})}}
                             HorizontalDivider()
-                            WorkspaceTerminalAppearanceSettings(history,onLoading={fontLoading=it})
+                            WorkspaceTerminalAppearanceSettings(history,onLoading={fontLoading=it},bitmap=previewBitmap)
                             HorizontalDivider()
                             Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("终端完整平铺",style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.primary);Text("拉伸文字与单元格，使终端内容铺满显示区域",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)};Switch(draft.terminalFit,{history.edit{state->state.copy(terminalFit=it)}},modifier=Modifier.testTag("terminal-fit-switch"))}
                             HorizontalDivider()
@@ -169,8 +170,9 @@ private data class DropTarget(val row:String,val key:String?,val bounds:Rect)
                             }
                             WorkspaceTrackpadSettings(history,onLoading={cursorLoading=it})
                             if(draft.terminalInputMode==TerminalInputMode.DIRECT) {
-                                Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("长按与连击拖动",style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.primary);Text("开启后直接拖动 vtm，拖动时显示放大镜；关闭时长按选区，可在菜单中发送。普通滑动仍滚屏",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)};Switch(draft.terminalGestureDrag,{history.edit{state->state.copy(terminalGestureDrag=it)}},modifier=Modifier.testTag("terminal-gesture-drag-switch"))}
+                                Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("长按与连击拖动",style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.primary);Text("开启后可选择直接拖动或锚定拖动，选点和拖动时显示放大镜；关闭时长按选区，可在菜单中发送。普通滑动仍滚屏",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)};Switch(draft.terminalGestureDrag,{history.edit{state->state.copy(terminalGestureDrag=it)}},modifier=Modifier.testTag("terminal-gesture-drag-switch"))}
                                 if(draft.terminalGestureDrag) {
+                                    WorkspaceLongPressSettings(history,previewBitmap)
                                     WorkspaceMultiTapSettings(history,terminalViewport)
                                 } else WorkspaceSelectionBoundarySettings(history)
                             }

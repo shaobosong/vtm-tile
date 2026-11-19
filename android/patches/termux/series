@@ -9,3 +9,7 @@
 0009-selection-word-boundaries.patch
 0010-multi-tap-alignment.patch
 0011-dp-multi-tap-expansion.patch
+0012-anchored-long-press.patch
+0013-anchor-toolbar-and-cell-marker.patch
+0014-anchor-mask-and-glyph-footprint.patch
+0015-remove-anchor-menu-and-point.patch

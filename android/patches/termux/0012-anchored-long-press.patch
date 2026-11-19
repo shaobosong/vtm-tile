@@ -1,0 +1,339 @@
+--- /dev/null
++++ b/terminal-view/src/main/java/com/termux/view/AnchorDragMenu.java
+@@ -0,0 +1,57 @@
++package com.termux.view;
++
++import android.graphics.Rect;
++import android.graphics.drawable.GradientDrawable;
++import android.os.Build;
++import android.util.TypedValue;
++import android.view.Gravity;
++import android.view.View;
++import android.widget.PopupWindow;
++import android.widget.TextView;
++
++/** A single local action. Outside touches continue to the terminal without dismissing its anchor. */
++final class AnchorDragMenu {
++    private final PopupWindow popup;
++
++    AnchorDragMenu(View owner,float x,float y,Runnable close) {
++        float density=owner.getResources().getDisplayMetrics().density;
++        TextView action=new TextView(owner.getContext());
++        action.setText("关闭拖拽");
++        action.setTextSize(14);
++        action.setGravity(Gravity.CENTER);
++        action.setMinHeight(Math.round(48*density));
++        action.setPadding(Math.round(16*density),0,Math.round(16*density),0);
++        TypedValue attr=new TypedValue();
++        if(owner.getContext().getTheme().resolveAttribute(android.R.attr.selectableItemBackground,attr,true))
++            action.setBackgroundResource(attr.resourceId);
++        GradientDrawable background=new GradientDrawable();
++        background.setCornerRadius(8*density);
++        int color=0xff303030;
++        if(owner.getContext().getTheme().resolveAttribute(android.R.attr.colorBackground,attr,true))color=attr.data;
++        background.setColor(color);
++        Rect frame=new Rect();owner.getWindowVisibleDisplayFrame(frame);
++        int maxWidth=Math.max(1,frame.width());
++        action.measure(View.MeasureSpec.makeMeasureSpec(maxWidth,View.MeasureSpec.AT_MOST),
++            View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));
++        int width=action.getMeasuredWidth(),height=action.getMeasuredHeight();
++        popup=new PopupWindow(action,width,height,false);
++        popup.setBackgroundDrawable(background);
++        popup.setElevation(8*density);
++        popup.setAnimationStyle(0);
++        popup.setOutsideTouchable(false);
++        popup.setInputMethodMode(PopupWindow.INPUT_METHOD_NOT_NEEDED);
++        if(Build.VERSION.SDK_INT>=29)popup.setTouchModal(false);
++        action.setOnClickListener(v->close.run());
++        int[] screen=new int[2],window=new int[2];
++        owner.getLocationOnScreen(screen);owner.getLocationInWindow(window);
++        int left=Math.round(screen[0]+x-width/2f);
++        left=Math.max(frame.left,Math.min(frame.right-width,left));
++        int gap=Math.round(12*density);
++        int top=Math.round(screen[1]+y)+gap;
++        if(top+height>frame.bottom)top=Math.round(screen[1]+y)-gap-height;
++        top=Math.max(frame.top,Math.min(frame.bottom-height,top));
++        popup.showAtLocation(owner,Gravity.TOP|Gravity.LEFT,left-screen[0]+window[0],top-screen[1]+window[1]);
++    }
++
++    void dismiss() { popup.dismiss(); }
++}
+--- a/terminal-view/src/main/java/com/termux/view/GestureAndScaleRecognizer.java
++++ b/terminal-view/src/main/java/com/termux/view/GestureAndScaleRecognizer.java
+@@ -105,6 +105,14 @@
+         }
+     }
+ 
++    /** The anchor workflow owns taps; a following swipe must not become a system double-tap gesture. */
++    void cancelTapHistory(MotionEvent event) {
++        MotionEvent cancel=MotionEvent.obtain(event);
++        cancel.setAction(MotionEvent.ACTION_CANCEL);
++        try { mGestureDetector.onTouchEvent(cancel); }
++        finally { cancel.recycle(); }
++    }
++
+     void setLongPressEnabled(boolean enabled) {
+         mGestureDetector.setIsLongpressEnabled(enabled);
+     }
+--- a/terminal-view/src/main/java/com/termux/view/GestureDragState.java
++++ b/terminal-view/src/main/java/com/termux/view/GestureDragState.java
+@@ -6,13 +6,14 @@
+         void mouse(float x, float y, boolean pressed, boolean moved);
+         default void cancel(float x, float y) { mouse(x, y, false, false); }
+     }
+-    private enum Mode { IDLE, PENDING, DRAG, SCROLL, MULTI }
++    private enum Mode { IDLE, PENDING, DRAG, SCROLL, MULTI, ANCHOR_ADJUST, ARMED, ARMED_PENDING, ANCHORED_DRAG }
+     private Mode mode = Mode.IDLE;
+     private final float slop2, doubleSlop2;
+     private final long longTimeout, doubleTimeout;
+     private final Output output;
+     private float sx, sy, x, y, lastX, lastY;
+-    private float anchorX, anchorY;
++    private float anchorX, anchorY, pinX, pinY;
++    private boolean longPressAnchored;
+     private TapRegion startRegion, anchorRegion;
+     private long downTime, lastUp;
+     private boolean chain, moved, cellMode, lastCellMode, aligned;
+@@ -24,13 +25,26 @@
+     private static float distance(float x,float y,float a,float b) { return (x-a)*(x-a)+(y-b)*(y-b); }
+     private boolean inTime(long time) { return time>=lastUp && time-lastUp<=doubleTimeout; }
+ 
++    public void setLongPressAnchored(boolean enabled) {
++        if (longPressAnchored == enabled) return;
++        cancel(); longPressAnchored=enabled;
++    }
++    private boolean beginArmed(float x,float y,long time) {
++        if (mode != Mode.ARMED) return false;
++        sx=x;sy=y;this.x=x;this.y=y;downTime=time;moved=false;chain=false;aligned=false;
++        mode=Mode.ARMED_PENDING;
++        return true;
++    }
++
+     /** Legacy pixel-based entry point retains its original absolute-coordinate behavior. */
+     public void down(float x,float y,long time) {
++        if (beginArmed(x,y,time)) return;
+         boolean next=chain && !lastCellMode && inTime(time) && distance(x,y,lastX,lastY)<=doubleSlop2;
+         begin(x,y,time,next,null);
+     }
+     /** Expansion is in pixels; the adapter converts the persisted dp value using display density. */
+     public void down(float x,float y,long time,TapRegion region,float expansion) {
++        if (beginArmed(x,y,time)) return;
+         boolean next=chain && lastCellMode && inTime(time) && anchorRegion!=null
+             && anchorRegion.contains(x,y,Math.max(0f,expansion));
+         begin(x,y,time,next,region);
+@@ -43,18 +57,25 @@
+         if(next)output.mouse(this.x,this.y,true,false);
+     }
+     public void longPress(long time) {
+-        if(mode==Mode.PENDING && time-downTime>=longTimeout) {
+-            mode=Mode.DRAG;x=sx;y=sy;output.mouse(x,y,true,false);
++        if (time-downTime < longTimeout) return;
++        if (mode==Mode.ARMED_PENDING) {
++            mode=Mode.ANCHORED_DRAG;
++            output.mouse(pinX,pinY,true,false);
++            output.mouse(x,y,true,true);
++        } else if (mode==Mode.PENDING) {
++            x=sx;y=sy;
++            if (longPressAnchored) { mode=Mode.ANCHOR_ADJUST;chain=false; }
++            else { mode=Mode.DRAG;output.mouse(x,y,true,false); }
+         }
+     }
+     public void move(float x,float y) {
+         update(x,y);
+         // Jitter while an aligned click is held must not turn into a remote drag.
+-        if(mode==Mode.DRAG && (!aligned || moved))output.mouse(this.x,this.y,true,true);
++        if(isDragging() && (!aligned || moved))output.mouse(this.x,this.y,true,true);
+     }
+     private void update(float rawX,float rawY) {
+         if(distance(rawX,rawY,sx,sy)>slop2)moved=true;
+-        if(mode==Mode.PENDING && moved)mode=Mode.SCROLL;
++        if((mode==Mode.PENDING || mode==Mode.ARMED_PENDING) && moved)mode=Mode.SCROLL;
+         if(aligned) {
+             x=anchorX+(moved?rawX-sx:0f);y=anchorY+(moved?rawY-sy:0f);
+         } else { x=rawX;y=rawY; }
+@@ -65,6 +86,11 @@
+     /** For the first click use the cell actually sent at release, including a small cross-cell jitter. */
+     public void up(float rawX,float rawY,long time,TapRegion actualRegion) {
+         update(rawX,rawY);
++        if (mode==Mode.ANCHOR_ADJUST) {
++            pinX=x;pinY=y;chain=false;mode=Mode.ARMED;return;
++        }
++        if (mode==Mode.ARMED_PENDING) { chain=false;mode=Mode.ARMED;return; }
++        if (mode==Mode.ANCHORED_DRAG) { release();chain=false;mode=Mode.IDLE;return; }
+         boolean click=!moved && (mode==Mode.PENDING || (mode==Mode.DRAG && time-downTime<longTimeout));
+         if(mode==Mode.PENDING) { output.mouse(x,y,true,false);output.mouse(x,y,false,false); }
+         else release();
+@@ -76,10 +102,17 @@
+     }
+     public void multi() { cancelDrag();chain=false;aligned=false;mode=Mode.MULTI; }
+     public void cancel() { cancelDrag();chain=false;aligned=false;mode=Mode.IDLE; }
+-    private void cancelDrag() { if(mode==Mode.DRAG)output.cancel(x,y); }
+-    private void release() { if(mode==Mode.DRAG)output.mouse(x,y,false,false); }
++    private void cancelDrag() { if(isDragging())output.cancel(x,y); }
++    private void release() { if(isDragging())output.mouse(x,y,false,false); }
+     public boolean isScrolling() { return mode==Mode.SCROLL; }
+-    public boolean isDragging() { return mode==Mode.DRAG; }
++    public boolean isDragging() { return mode==Mode.DRAG || mode==Mode.ANCHORED_DRAG; }
++    public boolean isAdjustingAnchor() { return mode==Mode.ANCHOR_ADJUST; }
++    public boolean needsMagnifier() { return isDragging() || isAdjustingAnchor(); }
++    public boolean isAnchorWaiting() { return mode==Mode.ARMED; }
++    public boolean hasAnchor() { return mode==Mode.ARMED || mode==Mode.ARMED_PENDING || mode==Mode.ANCHORED_DRAG; }
++    public boolean hasAnchoredDrag() { return isAdjustingAnchor() || hasAnchor(); }
++    public float getAnchorX() { return pinX; }
++    public float getAnchorY() { return pinY; }
+     public float getTargetX() { return x; }
+     public float getTargetY() { return y; }
+ }
+--- a/terminal-view/src/main/java/com/termux/view/TerminalView.java
++++ b/terminal-view/src/main/java/com/termux/view/TerminalView.java
+@@ -7,6 +7,7 @@
+ import android.content.ClipboardManager;
+ import android.content.Context;
+ import android.graphics.Canvas;
++import android.graphics.Paint;
+ import android.graphics.Typeface;
+ import android.os.Build;
+ import android.os.Handler;
+@@ -86,6 +87,9 @@
+     private final Handler mDragHandler = new Handler(Looper.getMainLooper());
+     private final Runnable mDragLongPress = this::handleDragLongPress;
+     private DragMagnifier mDragMagnifier;
++    private AnchorDragMenu mAnchorDragMenu;
++    private final Paint mAnchorPaint=new Paint(Paint.ANTI_ALIAS_FLAG);
++    private boolean mAnchorBackConsumed;
+     private int mTerminalMultiTapExpansionDp;
+     private String mSelectionExtraDelimiters = "";
+     private int mDragColumns, mDragRows;
+@@ -99,7 +103,7 @@
+     };
+ 
+     private boolean canShowDragMagnifier() {
+-        return mEnhancedTouch && mDragState.isDragging() && mEmulator != null
++        return mEnhancedTouch && mDragState.needsMagnifier() && mEmulator != null
+             && mEmulator.isMouseDragTrackingActive() && isAttachedToWindow()
+             && isShown() && hasWindowFocus() && hasFocus() && getWidth() > 0 && getHeight() > 0;
+     }
+@@ -128,6 +132,17 @@
+         if (mEnhancedTouch && mEmulator != null && mEmulator.isMouseDragTrackingActive())
+             mDragState.longPress(SystemClock.uptimeMillis());
+         syncDragMagnifier();
++        syncAnchoredDragUi();
++    }
++    private void dismissAnchorDragMenu() {
++        if (mAnchorDragMenu!=null) { mAnchorDragMenu.dismiss();mAnchorDragMenu=null; }
++    }
++    private void syncAnchoredDragUi() {
++        if (mDragState.isAnchorWaiting() && isAttachedToWindow() && isShown() && hasWindowFocus() && hasFocus()) {
++            if (mAnchorDragMenu==null)
++                mAnchorDragMenu=new AnchorDragMenu(this,mDragState.getAnchorX(),mDragState.getAnchorY(),this::cancelAnchoredDrag);
++        } else dismissAnchorDragMenu();
++        invalidate();
+     }
+     /** Keep track of where mouse touch event started which we report as mouse scroll. */
+     private int mMouseScrollStartX = -1, mMouseScrollStartY = -1;
+@@ -594,7 +609,7 @@
+ 
+     public void onScreenUpdated() {
+         syncDragGrid();
+-        if (mDragState.isDragging() && (mEmulator == null || !mEmulator.isMouseDragTrackingActive()))
++        if ((mDragState.isDragging() || mDragState.hasAnchoredDrag()) && (mEmulator == null || !mEmulator.isMouseDragTrackingActive()))
+             cancelGestureDrag();
+         if (mEmulator == null) return;
+ 
+@@ -744,6 +759,7 @@
+ 
+     /** Perform a scroll, either from dragging the screen or by scrolling a mouse wheel. */
+     void doScroll(MotionEvent event, int rowsDown) {
++        if (rowsDown!=0) cancelAnchoredDrag();
+         boolean up = rowsDown < 0;
+         int amount = Math.abs(rowsDown);
+         for (int i = 0; i < amount; i++) {
+@@ -762,6 +778,7 @@
+ 
+     /** Horizontal touch scrolling only reports wheel events when tracking is active. */
+     void doHorizontalScroll(MotionEvent event, int colsRight) {
++        if (colsRight!=0) cancelAnchoredDrag();
+         if (!mEmulator.isMouseTrackingActive()) return;
+         int button = colsRight < 0 ? TerminalEmulator.MOUSE_WHEELLEFT_BUTTON : TerminalEmulator.MOUSE_WHEELRIGHT_BUTTON;
+         for (int i = 0; i < Math.abs(colsRight); i++) sendMouseEventCode(event, button, true);
+@@ -805,6 +822,8 @@
+                 mGestureRecognizer.setLongPressEnabled(!mEnhancedTouch);
+                 if (mEnhancedTouch) {
+                     mScroller.abortAnimation(); requestFocus();
++                    dismissAnchorDragMenu();
++                    if (mDragState.isAnchorWaiting()) mGestureRecognizer.cancelTapHistory(event);
+                     mDragTouchX = event.getX(); mDragTouchY = event.getY();
+                     int[] cell = getGestureCell(event);
+                     mDragState.down(event.getX(),event.getY(),event.getEventTime(),gestureRegion(cell),
+@@ -824,12 +843,15 @@
+                     case MotionEvent.ACTION_UP: {
+                         mDragHandler.removeCallbacks(mDragLongPress);
+                         int[] cell = getGestureCell(event);
+-                        mDragState.up(event.getX(),event.getY(),event.getEventTime(),gestureRegion(cell)); break;
++                        float x=mDragState.isAdjustingAnchor()?clampGestureX(event.getX()):event.getX();
++                        float y=mDragState.isAdjustingAnchor()?clampGestureY(event.getY()):event.getY();
++                        mDragState.up(x,y,event.getEventTime(),gestureRegion(cell)); break;
+                     }
+                     case MotionEvent.ACTION_CANCEL:
+                         cancelGestureDrag(); break;
+                 }
+                 syncDragMagnifier();
++                syncAnchoredDragUi();
+             }
+         }
+         if (isSelectingText()) {
+@@ -877,6 +899,12 @@
+         if (TERMINAL_VIEW_KEY_LOGGING_ENABLED)
+             mClient.logInfo(LOG_TAG, "onKeyPreIme(keyCode=" + keyCode + ", event=" + event + ")");
+         if (keyCode == KeyEvent.KEYCODE_BACK) {
++            if (event.getAction()==KeyEvent.ACTION_DOWN && (mAnchorBackConsumed || cancelAnchoredDrag())) {
++                mAnchorBackConsumed=true;return true;
++            }
++            if (event.getAction()==KeyEvent.ACTION_UP && mAnchorBackConsumed) {
++                mAnchorBackConsumed=false;return true;
++            }
+             cancelRequestAutoFill();
+             if (isSelectingText()) {
+                 stopTextSelectionMode();
+@@ -1279,6 +1307,12 @@
+ 
+             // render the text selection handles
+             renderTextSelection();
++            if (mDragState.hasAnchor()) {
++                float density=getResources().getDisplayMetrics().density;
++                float x=clampGestureX(mDragState.getAnchorX()),y=clampGestureY(mDragState.getAnchorY());
++                mAnchorPaint.setColor(0xff000000);canvas.drawCircle(x,y,1.5f*density,mAnchorPaint);
++                mAnchorPaint.setColor(0xffffffff);canvas.drawCircle(x,y,density,mAnchorPaint);
++            }
+         }
+         // PixelCopy must sample the frame after terminal drawing, including updates under a still finger.
+         if (mDragMagnifier != null && !mMagnifierRefreshPosted) {
+@@ -1628,6 +1662,18 @@
+         if (enabled) stopTextSelectionMode(true);
+     }
+ 
++    public void setTerminalLongPressAnchored(boolean enabled) {
++        if (mTerminalLongPressAnchored==enabled) return;
++        cancelGestureDrag();mTerminalLongPressAnchored=enabled;mDragState.setLongPressAnchored(enabled);
++    }
++    private boolean mTerminalLongPressAnchored;
++
++    /** Returns true only when a local anchor workflow was active. Does not change the saved mode. */
++    public boolean cancelAnchoredDrag() {
++        if (!mDragState.hasAnchoredDrag()) return false;
++        cancelGestureDrag();return true;
++    }
++
+     public void setTerminalMultiTapExpansionDp(int dp) {
+         dp = Math.max(0, Math.min(TapRegion.MAX_EXPANSION_DP, dp));
+         if (mTerminalMultiTapExpansionDp == dp) return;
+@@ -1685,7 +1731,9 @@
+     public void cancelGestureDrag() {
+         mDragHandler.removeCallbacks(mDragLongPress);
+         dismissDragMagnifier();
++        dismissAnchorDragMenu();
+         mDragState.cancel(); mScroller.abortAnimation(); resetScrollGesture(true);
++        invalidate();
+         // Suppress the rest of this gesture until the next DOWN.
+     }
+ 

@@ -98,6 +98,40 @@ half-open cell ownership. The fixed anchor and relative dragging from 0010 remai
 Pure TapRegion and TerminalGridGeometry helpers share membership, requested-grid
 sizing and fitted integer cell edges with the app’s live settings preview.
 
+`0012-anchored-long-press.patch` adds an optional two-stage long press. The first
+long press adjusts a local source point with the existing lens and sends no input.
+A second long press sends left-down at the source then an immediate move to the
+current finger; subsequent motion is absolute and release completes the workflow.
+State queries distinguish lens activity from a remotely held button. Cancellation
+and existing interruption paths release a remotely held button once and preserve
+the configured long-press mode.
+
+`0013-anchor-toolbar-and-cell-marker.patch` makes a pending short tap exit anchoring
+through the ordinary click/chain path, preserving double/triple clicks and relative
+multi-tap dragging. Input picking and local anchor painting share clipped cell
+geometry. Later patches replace its original presentation while retaining these
+input fixes.
+
+`0014-anchor-mask-and-glyph-footprint.patch` replaces the cell outline with a
+configurable translucent RGB fill (cyan #00BCD4, 75% transparent by default).
+Appearance updates invalidate painting only. Existing magnifier code keeps its
+original coordinates and appearance. A pure,
+read-only GlyphFootprint helper resolves ANSI cells through TerminalRow mappings
+and DirectVT cells through matching text, width/height and fragment offsets. It
+returns non-overlapping visible row spans, preserving holes and clipped origins
+without grouping adjacent unrelated copies of the same text. Terminal and local
+settings previews share footprint, grid and mask painting code; RGB editing is
+independent of background editing and transparency is applied exactly once.
+
+`0015-remove-anchor-menu-and-point.patch` leaves the local anchor overlay as a
+translucent glyph mask. Touch and timer transitions invalidate the terminal so
+local adjustments still repaint without remote input. Selection toolbar bounds
+remain private to text selection; the magnifier operation indicator is unchanged.
+The app now uses one terminal preview component for both normal appearance and
+mask samples, including natural glyph sizes, font styles, fixed frame height and
+shared draft background image decoding. Unicode mask targets are derived after
+wrapping rather than tied to a fixed grid.
+
 To change a dependency, edit a disposable exported tree, generate a unified Git
 patch against the pinned commit (including added files), and add it to `series`.
 Keep patch files in LF format. Never commit changes inside a submodule as a

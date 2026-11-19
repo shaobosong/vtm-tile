@@ -34,7 +34,7 @@ class TerminalView internal constructor(context:Context,val keyboardState:Worksp
     private var font=settingsStore.load().font
     private val fonts=WorkspaceFonts(context)
     private var appliedFamily:List<String>?=null
-    private val keyboard=WorkspaceKeyboardController(terminal,keyboardState,readAllowed={inputEnabled})
+    private val keyboard=WorkspaceKeyboardController(terminal,keyboardState,readAllowed={inputEnabled},cancelGesture={terminal.cancelAnchoredDrag()})
     private val trackpad=TrackpadController(terminal,{invalidate()},{setFontSize(font*it)})
     fun setInputMode(mode:TerminalInputMode,fit:Boolean,settings:TrackpadSettings=TrackpadSettings()) { trackpad.configure(mode,fit,settings) }
     init {
