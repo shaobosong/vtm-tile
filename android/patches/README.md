@@ -62,6 +62,18 @@ configured height. Extremely short cells cannot produce negative glyph scales.
 The app always supplies an explicit multiplier (default 1.20); metric-based
 defaults remain available through the legacy renderer interfaces.
 
+`0008-drag-magnifier.patch` shows a magnifier immediately when a direct-touch
+long press or repeated press enters the drag state. Android 10+ uses the platform
+overlay API; Android 9 uses a non-interactive PopupWindow and bounded, single-flight
+window PixelCopy requests. Both use a black/white border and a tiny
+white dot with a black outline at the actual sampled touch position, including
+clamped edge sampling (2 dp white core, 0.5 dp outline, 3 dp overall diameter). Terminal drawing
+refreshes the lens under a stationary finger; dismissal invalidates pending copies.
+Cell-based repeated-press recognition accepts 0–5 cells independently in each axis
+(default 0, same cell). This base patch retains actual mouse coordinates and existing timing;
+the legacy pixel-based GestureDragState entry point remains available. Geometry
+and tolerance changes clear the gesture chain.
+
 To change a dependency, edit a disposable exported tree, generate a unified Git
 patch against the pinned commit (including added files), and add it to `series`.
 Keep patch files in LF format. Never commit changes inside a submodule as a

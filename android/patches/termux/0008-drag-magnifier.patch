@@ -1,0 +1,517 @@
+--- /dev/null
++++ b/terminal-view/src/main/java/com/termux/view/DragMagnifier.java
+@@ -0,0 +1,210 @@
++package com.termux.view;
++
++import android.app.Activity;
++import android.content.Context;
++import android.content.ContextWrapper;
++import android.graphics.Bitmap;
++import android.graphics.Canvas;
++import android.graphics.Color;
++import android.graphics.Paint;
++import android.graphics.Path;
++import android.graphics.Point;
++import android.graphics.Rect;
++import android.graphics.RectF;
++import android.graphics.drawable.ColorDrawable;
++import android.os.Build;
++import android.os.Handler;
++import android.os.Looper;
++import android.view.Gravity;
++import android.view.PixelCopy;
++import android.view.View;
++import android.view.Window;
++import android.widget.Magnifier;
++import android.widget.PopupWindow;
++import androidx.annotation.RequiresApi;
++
++/** Owns a non-interactive lens, with the same decoration on every supported API. */
++abstract class DragMagnifier {
++    abstract void show(float x, float y);
++    abstract void update();
++    abstract void dismiss();
++
++    static DragMagnifier create(View view) {
++        if (Build.VERSION.SDK_INT >= 29) return new Platform(view);
++        return new Legacy(view);
++    }
++
++    @RequiresApi(29)
++    private static final class Platform extends DragMagnifier {
++        private final View view;
++        private final Magnifier magnifier;
++        private final DragMagnifierOverlay overlay;
++        private float x, y;
++
++        Platform(View view) {
++            this.view = view;
++            float density = view.getResources().getDisplayMetrics().density;
++            overlay = new DragMagnifierOverlay(density);
++            magnifier = new Magnifier.Builder(view).setCornerRadius(8f * density).setOverlay(overlay).build();
++        }
++
++        @Override void show(float x, float y) {
++            this.x = x; this.y = y;
++            magnifier.show(x, y);
++            updateHotspot();
++        }
++
++        private void updateHotspot() {
++            Point source = magnifier.getSourcePosition();
++            if (source == null) return;
++            int[] location = new int[2];
++            view.getLocationInWindow(location);
++            // Source and touch both use window coordinates, including hosts with nonzero offsets.
++            overlay.setHotspot((location[0] + x - source.x) * magnifier.getWidth() / magnifier.getSourceWidth(),
++                (location[1] + y - source.y) * magnifier.getHeight() / magnifier.getSourceHeight());
++        }
++
++        @Override void update() { magnifier.update(); updateHotspot(); }
++        @Override void dismiss() { magnifier.dismiss(); }
++    }
++
++    /** API 28 has no public overlay API. Copy only the main window, never the lens popup. */
++    private static final class Legacy extends DragMagnifier {
++        private final View view;
++        private final Window window;
++        private final LensView content;
++        private final PopupWindow popup;
++        private final Handler handler = new Handler(Looper.getMainLooper());
++        private final int width, height;
++        private final float zoom, density;
++        private float x, y;
++        private boolean active, inFlight, dirty;
++        private long generation;
++
++        Legacy(View view) {
++            this.view = view;
++            Context context = view.getContext();
++            while (context instanceof ContextWrapper && !(context instanceof Activity)) {
++                Context base = ((ContextWrapper) context).getBaseContext();
++                if (base == context) break;
++                context = base;
++            }
++            window = context instanceof Activity ? ((Activity) context).getWindow() : null;
++            density = view.getResources().getDisplayMetrics().density;
++            Magnifier defaults = new Magnifier(view);
++            width = defaults.getWidth(); height = defaults.getHeight(); zoom = defaults.getZoom();
++            defaults.dismiss();
++            content = new LensView(view.getContext(), density);
++            popup = new PopupWindow(content, width, height, false);
++            popup.setTouchable(false);
++            popup.setInputMethodMode(PopupWindow.INPUT_METHOD_NOT_NEEDED);
++            popup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
++            popup.setElevation(4f * density);
++            popup.setClippingEnabled(true);
++        }
++
++        @Override void show(float x, float y) {
++            this.x = x; this.y = y;
++            active = true;
++            if (popup.isShowing()) position();
++            update();
++        }
++
++        @Override void update() {
++            if (!active || window == null || !view.isAttachedToWindow()) return;
++            dirty = true;
++            if (inFlight) return;
++            dirty = false;
++            Rect visible = new Rect();
++            if (!view.getLocalVisibleRect(visible)) return;
++            int[] location = new int[2];
++            view.getLocationInWindow(location);
++            visible.offset(location[0], location[1]);
++            if (!visible.intersect(0, 0, window.getDecorView().getWidth(), window.getDecorView().getHeight())) return;
++            int sourceWidth = Math.max(1, Math.min(Math.round(width / zoom), visible.width()));
++            int sourceHeight = Math.max(1, Math.min(Math.round(height / zoom), visible.height()));
++            float touchX = location[0] + x, touchY = location[1] + y;
++            int left = Math.max(visible.left, Math.min(visible.right - sourceWidth, Math.round(touchX - sourceWidth / 2f)));
++            int top = Math.max(visible.top, Math.min(visible.bottom - sourceHeight, Math.round(touchY - sourceHeight / 2f)));
++            Rect source = new Rect(left, top, left + sourceWidth, top + sourceHeight);
++            Bitmap copy = Bitmap.createBitmap(sourceWidth, sourceHeight, Bitmap.Config.ARGB_8888);
++            long token = generation;
++            inFlight = true;
++            try {
++                PixelCopy.request(window, source, copy, result -> {
++                    inFlight = false;
++                    if (!active || token != generation) { copy.recycle(); return; }
++                    if (result == PixelCopy.SUCCESS) {
++                        float dx = (width - sourceWidth * zoom) / 2f;
++                        float dy = (height - sourceHeight * zoom) / 2f;
++                        content.setFrame(copy, new RectF(dx, dy, dx + sourceWidth * zoom, dy + sourceHeight * zoom),
++                            dx + (touchX - source.left) * zoom, dy + (touchY - source.top) * zoom);
++                        position();
++                    } else copy.recycle();
++                    if (dirty) update();
++                }, handler);
++            } catch (IllegalArgumentException exception) {
++                inFlight = false;
++                copy.recycle();
++                // The source surface can disappear during window teardown; input continues normally.
++                dismiss();
++            }
++        }
++
++        private void position() {
++            if (!active || !view.isAttachedToWindow()) return;
++            Rect visible = new Rect();
++            view.getWindowVisibleDisplayFrame(visible);
++            int[] location = new int[2];
++            view.getLocationOnScreen(location);
++            int left = Math.max(visible.left, Math.min(visible.right - width, Math.round(location[0] + x - width / 2f)));
++            int top = Math.round(location[1] + y - height - 16f * density);
++            if (top < visible.top) top = Math.round(location[1] + y + 16f * density);
++            top = Math.max(visible.top, Math.min(visible.bottom - height, top));
++            int dx = left - location[0], dy = top - location[1] - view.getHeight();
++            if (popup.isShowing()) popup.update(view, dx, dy, width, height);
++            else popup.showAsDropDown(view, dx, dy, Gravity.LEFT);
++        }
++
++        @Override void dismiss() {
++            active = false; dirty = false; generation++;
++            popup.dismiss();
++            content.clearFrame();
++        }
++    }
++
++    private static final class LensView extends View {
++        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
++        private final DragMagnifierOverlay overlay;
++        private final float radius;
++        private Bitmap frame;
++        private RectF destination;
++
++        LensView(Context context, float density) {
++            super(context);
++            radius = 8f * density;
++            overlay = new DragMagnifierOverlay(density);
++            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
++        }
++
++        void setFrame(Bitmap bitmap, RectF destination, float hotspotX, float hotspotY) {
++            frame = bitmap; this.destination = destination;
++            overlay.setHotspot(hotspotX, hotspotY);
++            invalidate();
++        }
++
++        void clearFrame() { frame = null; invalidate(); }
++
++        @Override protected void onDraw(Canvas canvas) {
++            Path clip = new Path();
++            clip.addRoundRect(new RectF(0, 0, getWidth(), getHeight()), radius, radius, Path.Direction.CW);
++            int save = canvas.save();
++            canvas.clipPath(clip);
++            canvas.drawColor(Color.BLACK);
++            if (frame != null) canvas.drawBitmap(frame, null, destination, paint);
++            overlay.setBounds(0, 0, getWidth(), getHeight());
++            overlay.draw(canvas);
++            canvas.restoreToCount(save);
++        }
++    }
++}
+--- /dev/null
++++ b/terminal-view/src/main/java/com/termux/view/DragMagnifierOverlay.java
+@@ -0,0 +1,52 @@
++package com.termux.view;
++
++import android.graphics.Canvas;
++import android.graphics.Color;
++import android.graphics.ColorFilter;
++import android.graphics.Paint;
++import android.graphics.Path;
++import android.graphics.PixelFormat;
++import android.graphics.RectF;
++import android.graphics.drawable.Drawable;
++
++/** High-contrast decoration shared by platform and Android 9 magnifiers. */
++final class DragMagnifierOverlay extends Drawable {
++    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
++    private final float density;
++    private float hotspotX, hotspotY;
++
++    DragMagnifierOverlay(float density) { this.density = density; }
++
++    @Override public void setHotspot(float x, float y) {
++        if (hotspotX == x && hotspotY == y) return;
++        hotspotX = x; hotspotY = y;
++        invalidateSelf();
++    }
++
++    @Override public void draw(Canvas canvas) {
++        float inset = 1.5f * density;
++        RectF border = new RectF(getBounds());
++        border.inset(inset, inset);
++        Path clip = new Path();
++        clip.addRoundRect(new RectF(getBounds()), 8f * density, 8f * density, Path.Direction.CW);
++        int save = canvas.save();
++        canvas.clipPath(clip);
++        paint.setStyle(Paint.Style.STROKE);
++        paint.setStrokeCap(Paint.Cap.BUTT);
++        for (int pass = 0; pass < 2; pass++) {
++            paint.setColor(pass == 0 ? Color.BLACK : Color.WHITE);
++            paint.setStrokeWidth((pass == 0 ? 3f : 1f) * density);
++            canvas.drawRoundRect(border, 6.5f * density, 6.5f * density, paint);
++        }
++        paint.setStyle(Paint.Style.FILL);
++        paint.setColor(Color.BLACK);
++        canvas.drawCircle(hotspotX, hotspotY, 1.5f * density, paint);
++        paint.setColor(Color.WHITE);
++        canvas.drawCircle(hotspotX, hotspotY, density, paint);
++        canvas.restoreToCount(save);
++    }
++
++    @Override public void setAlpha(int alpha) { /* Decoration stays opaque. */ }
++    @Override public void setColorFilter(ColorFilter filter) { /* Always black and white. */ }
++    @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
++}
+--- a/terminal-view/src/main/java/com/termux/view/GestureDragState.java
++++ b/terminal-view/src/main/java/com/termux/view/GestureDragState.java
+@@ -14,14 +14,28 @@
+     private float sx, sy, x, y, lastX, lastY;
+     private long downTime, lastUp;
+     private boolean chain, moved;
++    private boolean cellMode, lastCellMode;
++    private int startColumn, startRow, lastColumn, lastRow;
+     public GestureDragState(float slop, float doubleSlop, long longTimeout, long doubleTimeout, Output output) {
+         slop2=slop*slop; doubleSlop2=doubleSlop*doubleSlop;
+         this.longTimeout=longTimeout; this.doubleTimeout=doubleTimeout; this.output=output;
+     }
+     private static float distance(float x,float y,float a,float b) { return (x-a)*(x-a)+(y-b)*(y-b); }
+     public void down(float x,float y,long time) {
+-        boolean next=chain && time>=lastUp && time-lastUp<=doubleTimeout && distance(x,y,lastX,lastY)<=doubleSlop2;
++        boolean next=chain && !lastCellMode && inTime(time) && distance(x,y,lastX,lastY)<=doubleSlop2;
++        begin(x,y,time,next,false,0,0);
++    }
++    /** Cell tolerance replaces the pixel double-tap radius, but never changes output coordinates. */
++    public void down(float x,float y,long time,int column,int row,int toleranceCells) {
++        int tolerance=Math.max(0,Math.min(5,toleranceCells));
++        boolean next=chain && lastCellMode && inTime(time)
++            && Math.abs((long)column-lastColumn)<=tolerance && Math.abs((long)row-lastRow)<=tolerance;
++        begin(x,y,time,next,true,column,row);
++    }
++    private boolean inTime(long time) { return time>=lastUp && time-lastUp<=doubleTimeout; }
++    private void begin(float x,float y,long time,boolean next,boolean cells,int column,int row) {
+         release(); sx=this.x=x; sy=this.y=y; downTime=time; moved=false; chain=false;
++        cellMode=cells;startColumn=column;startRow=row;
+         mode=next ? Mode.DRAG : Mode.PENDING;
+         if(next) output.mouse(x,y,true,false);
+     }
+@@ -45,6 +59,7 @@
+         if(mode==Mode.PENDING) { output.mouse(x,y,true,false); output.mouse(x,y,false,false); }
+         else release();
+         chain=click; lastUp=time; lastX=sx; lastY=sy;
++        lastCellMode=cellMode;lastColumn=startColumn;lastRow=startRow;
+         if(mode!=Mode.SCROLL) mode=Mode.IDLE;
+     }
+     public void multi() { cancelDrag(); chain=false; mode=Mode.MULTI; }
+@@ -52,4 +67,5 @@
+     private void cancelDrag() { if (mode == Mode.DRAG) output.cancel(x, y); }
+     private void release() { if(mode==Mode.DRAG) output.mouse(x,y,false,false); }
+     public boolean isScrolling() { return mode==Mode.SCROLL; }
++    public boolean isDragging() { return mode==Mode.DRAG; }
+ }
+--- a/terminal-view/src/main/java/com/termux/view/TerminalView.java
++++ b/terminal-view/src/main/java/com/termux/view/TerminalView.java
+@@ -85,9 +85,48 @@
+     private final GestureDragState mDragState;
+     private final Handler mDragHandler = new Handler(Looper.getMainLooper());
+     private final Runnable mDragLongPress = this::handleDragLongPress;
++    private DragMagnifier mDragMagnifier;
++    private int mTerminalMultiTapToleranceCells;
++    private int mDragColumns, mDragRows;
++    private float mDragTouchX, mDragTouchY;
++    private boolean mMagnifierRefreshPosted;
++    private final Runnable mRefreshDragMagnifier = () -> {
++        mMagnifierRefreshPosted = false;
++        if (mDragMagnifier == null) return;
++        if (canShowDragMagnifier()) mDragMagnifier.update();
++        else dismissDragMagnifier();
++    };
++
++    private boolean canShowDragMagnifier() {
++        return mEnhancedTouch && mDragState.isDragging() && mEmulator != null
++            && mEmulator.isMouseDragTrackingActive() && isAttachedToWindow()
++            && isShown() && hasWindowFocus() && hasFocus() && getWidth() > 0 && getHeight() > 0;
++    }
++
++    private void syncDragMagnifier() {
++        if (!canShowDragMagnifier()) {
++            dismissDragMagnifier();
++            return;
++        }
++        if (mDragMagnifier == null) mDragMagnifier = DragMagnifier.create(this);
++        // Only the sampled position is clamped; remote mouse coordinates keep their existing mapping.
++        mDragMagnifier.show(Math.max(0f, Math.min(getWidth() - 1f, mDragTouchX)),
++            Math.max(0f, Math.min(getHeight() - 1f, mDragTouchY)));
++    }
++
++    private void dismissDragMagnifier() {
++        mDragHandler.removeCallbacks(mRefreshDragMagnifier);
++        mMagnifierRefreshPosted = false;
++        if (mDragMagnifier != null) {
++            mDragMagnifier.dismiss();
++            mDragMagnifier = null;
++        }
++    }
++
+     private void handleDragLongPress() {
+         if (mEnhancedTouch && mEmulator != null && mEmulator.isMouseDragTrackingActive())
+             mDragState.longPress(SystemClock.uptimeMillis());
++        syncDragMagnifier();
+     }
+     /** Keep track of where mouse touch event started which we report as mouse scroll. */
+     private int mMouseScrollStartX = -1, mMouseScrollStartY = -1;
+@@ -553,6 +592,9 @@
+     }
+ 
+     public void onScreenUpdated() {
++        syncDragGrid();
++        if (mDragState.isDragging() && (mEmulator == null || !mEmulator.isMouseDragTrackingActive()))
++            cancelGestureDrag();
+         if (mEmulator == null) return;
+ 
+         int rowsInHistory = mEmulator.getScreen().getActiveTranscriptRows();
+@@ -632,12 +674,17 @@
+         if(fontStyles!=null)mRenderer.setFontStyles(fontStyles,styleBold,styleItalic);
+     }
+     public void setTextSize(int textSize) {
++        TerminalRenderer previous = mRenderer;
+         mRenderer = new TerminalRenderer(textSize, mRenderer == null ? Typeface.MONOSPACE : mRenderer.mTypeface,cellWidthScale,lineHeight);
++        if (previous != null && (previous.mFontWidth != mRenderer.mFontWidth
++                || previous.mFontLineSpacing != mRenderer.mFontLineSpacing
++                || previous.mFontLineSpacingAndAscent != mRenderer.mFontLineSpacingAndAscent)) cancelGestureDrag();
+         applyFontStyles();
+         updateSize();
+     }
+ 
+     public void setTypeface(Typeface newTypeface) {
++        cancelGestureDrag();
+         mRenderer = new TerminalRenderer(mRenderer.mTextSize, newTypeface,cellWidthScale,lineHeight);
+         applyFontStyles();
+         updateSize();
+@@ -722,6 +769,10 @@
+     /** Overriding {@link View#onGenericMotionEvent(MotionEvent)}. */
+     @Override
+     public boolean onGenericMotionEvent(MotionEvent event) {
++        if (event.isFromSource(InputDevice.SOURCE_MOUSE) && mEnhancedTouch) {
++            cancelGestureDrag(); mEnhancedTouch = false;
++            mGestureRecognizer.setLongPressEnabled(true);
++        }
+         if (mEmulator != null && event.isFromSource(InputDevice.SOURCE_MOUSE) && event.getAction() == MotionEvent.ACTION_SCROLL) {
+             // Handle mouse wheel scrolling.
+             boolean up = event.getAxisValue(MotionEvent.AXIS_VSCROLL) > 0.0f;
+@@ -735,7 +786,7 @@
+     @Override
+     @TargetApi(23)
+     public boolean onTouchEvent(MotionEvent event) {
+-        if (mEmulator == null) return true;
++        if (mEmulator == null) { cancelGestureDrag(); return true; }
+         final int action = event.getAction();
+         if (event.getActionMasked() == MotionEvent.ACTION_CANCEL
+                 || event.getActionMasked() == MotionEvent.ACTION_POINTER_DOWN) {
+@@ -748,11 +799,16 @@
+         }
+         if (!event.isFromSource(InputDevice.SOURCE_MOUSE)) {
+             if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
++                syncDragGrid();
+                 mEnhancedTouch = mTerminalGestureDrag && mEmulator.isMouseDragTrackingActive() && !isSelectingText();
+                 mGestureRecognizer.setLongPressEnabled(!mEnhancedTouch);
+                 if (mEnhancedTouch) {
+                     mScroller.abortAnimation(); requestFocus();
+-                    mDragState.down(event.getX(),event.getY(),event.getEventTime());
++                    mDragTouchX = event.getX(); mDragTouchY = event.getY();
++                    int[] cell = getColumnAndRow(event, false);
++                    mDragState.down(event.getX(),event.getY(),event.getEventTime(),
++                        Math.max(0, Math.min(mEmulator.mColumns - 1, cell[0])),
++                        Math.max(0, Math.min(mEmulator.mRows - 1, cell[1])), mTerminalMultiTapToleranceCells);
+                     mDragHandler.removeCallbacks(mDragLongPress);
+                     mDragHandler.postAtTime(mDragLongPress,event.getDownTime()+ViewConfiguration.getLongPressTimeout());
+                 }
+@@ -763,6 +819,7 @@
+                     case MotionEvent.ACTION_POINTER_DOWN:
+                         mDragHandler.removeCallbacks(mDragLongPress); mDragState.multi(); break;
+                     case MotionEvent.ACTION_MOVE:
++                        mDragTouchX = event.getX(); mDragTouchY = event.getY();
+                         mDragState.move(event.getX(),event.getY()); break;
+                     case MotionEvent.ACTION_UP:
+                         mDragHandler.removeCallbacks(mDragLongPress);
+@@ -770,6 +827,7 @@
+                     case MotionEvent.ACTION_CANCEL:
+                         cancelGestureDrag(); break;
+                 }
++                syncDragMagnifier();
+             }
+         }
+         if (isSelectingText()) {
+@@ -1149,6 +1207,7 @@
+      */
+     @Override
+     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
++        if (mDragState != null) cancelGestureDrag();
+         updateSize();
+     }
+ 
+@@ -1182,6 +1241,7 @@
+ 
+     public void setTerminalFit(boolean enabled) {
+         if (terminalFit == enabled) return;
++        cancelGestureDrag();
+         terminalFit = enabled;
+         resetScrollGesture(true);
+         updateSize();
+@@ -1217,6 +1277,11 @@
+ 
+             // render the text selection handles
+             renderTextSelection();
++        }
++        // PixelCopy must sample the frame after terminal drawing, including updates under a still finger.
++        if (mDragMagnifier != null && !mMagnifierRefreshPosted) {
++            mMagnifierRefreshPosted = true;
++            mDragHandler.post(mRefreshDragMagnifier);
+         }
+     }
+ 
+@@ -1561,8 +1626,24 @@
+         if (enabled) stopTextSelectionMode(true);
+     }
+ 
++    public void setTerminalMultiTapToleranceCells(int cells) {
++        cells = Math.max(0, Math.min(5, cells));
++        if (mTerminalMultiTapToleranceCells == cells) return;
++        cancelGestureDrag();
++        mTerminalMultiTapToleranceCells = cells;
++    }
++
++    private void syncDragGrid() {
++        int columns = mEmulator == null ? 0 : mEmulator.mColumns;
++        int rows = mEmulator == null ? 0 : mEmulator.mRows;
++        if (columns != mDragColumns || rows != mDragRows) {
++            cancelGestureDrag(); mDragColumns = columns; mDragRows = rows;
++        }
++    }
++
+     public void cancelGestureDrag() {
+         mDragHandler.removeCallbacks(mDragLongPress);
++        dismissDragMagnifier();
+         mDragState.cancel(); mScroller.abortAnimation(); resetScrollGesture(true);
+         // Suppress the rest of this gesture until the next DOWN.
+     }
+@@ -1570,6 +1651,16 @@
+     @Override public void onWindowFocusChanged(boolean hasWindowFocus) {
+         if (!hasWindowFocus && mDragState != null) cancelGestureDrag();
+         super.onWindowFocusChanged(hasWindowFocus);
++    }
++
++    @Override protected void onWindowVisibilityChanged(int visibility) {
++        if (visibility != VISIBLE && mDragState != null) cancelGestureDrag();
++        super.onWindowVisibilityChanged(visibility);
++    }
++
++    @Override protected void onVisibilityChanged(View changedView, int visibility) {
++        if (visibility != VISIBLE && mDragState != null) cancelGestureDrag();
++        super.onVisibilityChanged(changedView, visibility);
+     }
+ 
+     @Override protected void onFocusChanged(boolean gainFocus, int direction, android.graphics.Rect previous) {
