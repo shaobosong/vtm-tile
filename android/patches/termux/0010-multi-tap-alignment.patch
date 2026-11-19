@@ -1,0 +1,264 @@
+--- a/terminal-view/src/main/java/com/termux/view/DragMagnifier.java
++++ b/terminal-view/src/main/java/com/termux/view/DragMagnifier.java
+@@ -25,7 +25,8 @@
+ 
+ /** Owns a non-interactive lens, with the same decoration on every supported API. */
+ abstract class DragMagnifier {
+-    abstract void show(float x, float y);
++    final void show(float x, float y) { show(x, y, x, y); }
++    abstract void show(float x, float y, float fingerX, float fingerY);
+     abstract void update();
+     abstract void dismiss();
+ 
+@@ -48,9 +49,10 @@
+             magnifier = new Magnifier.Builder(view).setCornerRadius(8f * density).setOverlay(overlay).build();
+         }
+ 
+-        @Override void show(float x, float y) {
++        @Override void show(float x, float y, float fingerX, float fingerY) {
+             this.x = x; this.y = y;
+-            magnifier.show(x, y);
++            magnifier.show(x, y, fingerX + magnifier.getDefaultHorizontalSourceToMagnifierOffset(),
++                fingerY + magnifier.getDefaultVerticalSourceToMagnifierOffset());
+             updateHotspot();
+         }
+ 
+@@ -77,7 +79,7 @@
+         private final Handler handler = new Handler(Looper.getMainLooper());
+         private final int width, height;
+         private final float zoom, density;
+-        private float x, y;
++        private float x, y, fingerX, fingerY;
+         private boolean active, inFlight, dirty;
+         private long generation;
+ 
+@@ -103,8 +105,9 @@
+             popup.setClippingEnabled(true);
+         }
+ 
+-        @Override void show(float x, float y) {
++        @Override void show(float x, float y, float fingerX, float fingerY) {
+             this.x = x; this.y = y;
++            this.fingerX = fingerX; this.fingerY = fingerY;
+             active = true;
+             if (popup.isShowing()) position();
+             update();
+@@ -157,9 +160,9 @@
+             view.getWindowVisibleDisplayFrame(visible);
+             int[] location = new int[2];
+             view.getLocationOnScreen(location);
+-            int left = Math.max(visible.left, Math.min(visible.right - width, Math.round(location[0] + x - width / 2f)));
+-            int top = Math.round(location[1] + y - height - 16f * density);
+-            if (top < visible.top) top = Math.round(location[1] + y + 16f * density);
++            int left = Math.max(visible.left, Math.min(visible.right - width, Math.round(location[0] + fingerX - width / 2f)));
++            int top = Math.round(location[1] + fingerY - height - 16f * density);
++            if (top < visible.top) top = Math.round(location[1] + fingerY + 16f * density);
+             top = Math.max(visible.top, Math.min(visible.bottom - height, top));
+             int dx = left - location[0], dy = top - location[1] - view.getHeight();
+             if (popup.isShowing()) popup.update(view, dx, dy, width, height);
+--- a/terminal-view/src/main/java/com/termux/view/GestureDragState.java
++++ b/terminal-view/src/main/java/com/termux/view/GestureDragState.java
+@@ -12,60 +12,79 @@
+     private final long longTimeout, doubleTimeout;
+     private final Output output;
+     private float sx, sy, x, y, lastX, lastY;
++    private float anchorX, anchorY, startCenterX, startCenterY;
+     private long downTime, lastUp;
+-    private boolean chain, moved;
+-    private boolean cellMode, lastCellMode;
+-    private int startColumn, startRow, lastColumn, lastRow;
++    private boolean chain, moved, cellMode, lastCellMode, aligned;
++    private int startColumn, startRow, anchorColumn, anchorRow;
++
+     public GestureDragState(float slop, float doubleSlop, long longTimeout, long doubleTimeout, Output output) {
+         slop2=slop*slop; doubleSlop2=doubleSlop*doubleSlop;
+         this.longTimeout=longTimeout; this.doubleTimeout=doubleTimeout; this.output=output;
+     }
+     private static float distance(float x,float y,float a,float b) { return (x-a)*(x-a)+(y-b)*(y-b); }
++    private boolean inTime(long time) { return time>=lastUp && time-lastUp<=doubleTimeout; }
++
++    /** Legacy pixel-based entry point retains its original absolute-coordinate behavior. */
+     public void down(float x,float y,long time) {
+         boolean next=chain && !lastCellMode && inTime(time) && distance(x,y,lastX,lastY)<=doubleSlop2;
+-        begin(x,y,time,next,false,0,0);
++        begin(x,y,time,next,false,0,0,x,y);
+     }
+-    /** Cell tolerance replaces the pixel double-tap radius, but never changes output coordinates. */
+     public void down(float x,float y,long time,int column,int row,int toleranceCells) {
++        down(x,y,time,column,row,toleranceCells,x,y);
++    }
++    /** The grid adapter supplies the cell center so a chain can keep one stable remote target. */
++    public void down(float x,float y,long time,int column,int row,int toleranceCells,float centerX,float centerY) {
+         int tolerance=Math.max(0,Math.min(5,toleranceCells));
+         boolean next=chain && lastCellMode && inTime(time)
+-            && Math.abs((long)column-lastColumn)<=tolerance && Math.abs((long)row-lastRow)<=tolerance;
+-        begin(x,y,time,next,true,column,row);
++            && Math.abs((long)column-anchorColumn)<=tolerance && Math.abs((long)row-anchorRow)<=tolerance;
++        begin(x,y,time,next,true,column,row,centerX,centerY);
+     }
+-    private boolean inTime(long time) { return time>=lastUp && time-lastUp<=doubleTimeout; }
+-    private void begin(float x,float y,long time,boolean next,boolean cells,int column,int row) {
+-        release(); sx=this.x=x; sy=this.y=y; downTime=time; moved=false; chain=false;
+-        cellMode=cells;startColumn=column;startRow=row;
+-        mode=next ? Mode.DRAG : Mode.PENDING;
+-        if(next) output.mouse(x,y,true,false);
++    private void begin(float x,float y,long time,boolean next,boolean cells,int column,int row,float centerX,float centerY) {
++        release();sx=x;sy=y;downTime=time;moved=false;chain=false;
++        cellMode=cells;aligned=next && cells;
++        startColumn=column;startRow=row;startCenterX=centerX;startCenterY=centerY;
++        this.x=aligned?anchorX:x;this.y=aligned?anchorY:y;
++        mode=next?Mode.DRAG:Mode.PENDING;
++        if(next)output.mouse(this.x,this.y,true,false);
+     }
+     public void longPress(long time) {
+         if(mode==Mode.PENDING && time-downTime>=longTimeout) {
+-            mode=Mode.DRAG; output.mouse(sx,sy,true,false);
++            mode=Mode.DRAG;x=sx;y=sy;output.mouse(x,y,true,false);
+         }
+     }
+     public void move(float x,float y) {
+         update(x,y);
+-        if(mode==Mode.DRAG) output.mouse(x,y,true,true);
++        // Jitter while an aligned click is held must not turn into a remote drag.
++        if(mode==Mode.DRAG && (!aligned || moved))output.mouse(this.x,this.y,true,true);
+     }
+-    private void update(float x,float y) {
+-        this.x=x; this.y=y;
+-        if(distance(x,y,sx,sy)>slop2) moved=true;
+-        if(mode==Mode.PENDING && moved) mode=Mode.SCROLL;
++    private void update(float rawX,float rawY) {
++        if(distance(rawX,rawY,sx,sy)>slop2)moved=true;
++        if(mode==Mode.PENDING && moved)mode=Mode.SCROLL;
++        if(aligned) {
++            x=anchorX+(moved?rawX-sx:0f);y=anchorY+(moved?rawY-sy:0f);
++        } else { x=rawX;y=rawY; }
+     }
+     public void up(float x,float y,long time) {
+-        update(x,y);
++        up(x,y,time,startColumn,startRow,startCenterX,startCenterY);
++    }
++    /** For the first click use the cell actually sent at release, including a small cross-cell jitter. */
++    public void up(float rawX,float rawY,long time,int column,int row,float centerX,float centerY) {
++        update(rawX,rawY);
+         boolean click=!moved && (mode==Mode.PENDING || (mode==Mode.DRAG && time-downTime<longTimeout));
+-        if(mode==Mode.PENDING) { output.mouse(x,y,true,false); output.mouse(x,y,false,false); }
++        if(mode==Mode.PENDING) { output.mouse(x,y,true,false);output.mouse(x,y,false,false); }
+         else release();
+-        chain=click; lastUp=time; lastX=sx; lastY=sy;
+-        lastCellMode=cellMode;lastColumn=startColumn;lastRow=startRow;
+-        if(mode!=Mode.SCROLL) mode=Mode.IDLE;
++        if(click && cellMode && !aligned) {
++            anchorColumn=column;anchorRow=row;anchorX=centerX;anchorY=centerY;
++        }
++        chain=click;lastUp=time;lastX=sx;lastY=sy;lastCellMode=cellMode;
++        if(mode!=Mode.SCROLL)mode=Mode.IDLE;
+     }
+-    public void multi() { cancelDrag(); chain=false; mode=Mode.MULTI; }
+-    public void cancel() { cancelDrag(); chain=false; mode=Mode.IDLE; }
+-    private void cancelDrag() { if (mode == Mode.DRAG) output.cancel(x, y); }
+-    private void release() { if(mode==Mode.DRAG) output.mouse(x,y,false,false); }
++    public void multi() { cancelDrag();chain=false;aligned=false;mode=Mode.MULTI; }
++    public void cancel() { cancelDrag();chain=false;aligned=false;mode=Mode.IDLE; }
++    private void cancelDrag() { if(mode==Mode.DRAG)output.cancel(x,y); }
++    private void release() { if(mode==Mode.DRAG)output.mouse(x,y,false,false); }
+     public boolean isScrolling() { return mode==Mode.SCROLL; }
+     public boolean isDragging() { return mode==Mode.DRAG; }
++    public float getTargetX() { return x; }
++    public float getTargetY() { return y; }
+ }
+--- a/terminal-view/src/main/java/com/termux/view/TerminalView.java
++++ b/terminal-view/src/main/java/com/termux/view/TerminalView.java
+@@ -110,8 +110,8 @@
+             return;
+         }
+         if (mDragMagnifier == null) mDragMagnifier = DragMagnifier.create(this);
+-        // Only the sampled position is clamped; remote mouse coordinates keep their existing mapping.
+-        mDragMagnifier.show(Math.max(0f, Math.min(getWidth() - 1f, mDragTouchX)),
++        mDragMagnifier.show(clampGestureX(mDragState.getTargetX()), clampGestureY(mDragState.getTargetY()),
++            Math.max(0f, Math.min(getWidth() - 1f, mDragTouchX)),
+             Math.max(0f, Math.min(getHeight() - 1f, mDragTouchY)));
+     }
+ 
+@@ -201,7 +201,7 @@
+             ViewConfiguration.getLongPressTimeout(), ViewConfiguration.getDoubleTapTimeout(), new GestureDragState.Output() {
+                 @Override public void mouse(float x, float y, boolean pressed, boolean moved) {
+                     if (mEmulator == null) return;
+-                    MotionEvent event = MotionEvent.obtain(0, 0, MotionEvent.ACTION_MOVE, x, y, 0);
++                    MotionEvent event = MotionEvent.obtain(0, 0, MotionEvent.ACTION_MOVE, clampGestureX(x), clampGestureY(y), 0);
+                     try {
+                         sendMouseEventCode(event, moved ? TerminalEmulator.MOUSE_LEFT_BUTTON_MOVED
+                             : TerminalEmulator.MOUSE_LEFT_BUTTON, pressed);
+@@ -806,10 +806,9 @@
+                 if (mEnhancedTouch) {
+                     mScroller.abortAnimation(); requestFocus();
+                     mDragTouchX = event.getX(); mDragTouchY = event.getY();
+-                    int[] cell = getColumnAndRow(event, false);
++                    int[] cell = getGestureCell(event);
+                     mDragState.down(event.getX(),event.getY(),event.getEventTime(),
+-                        Math.max(0, Math.min(mEmulator.mColumns - 1, cell[0])),
+-                        Math.max(0, Math.min(mEmulator.mRows - 1, cell[1])), mTerminalMultiTapToleranceCells);
++                        cell[0], cell[1], mTerminalMultiTapToleranceCells, gestureCenterX(cell[0]), gestureCenterY(cell[1]));
+                     mDragHandler.removeCallbacks(mDragLongPress);
+                     mDragHandler.postAtTime(mDragLongPress,event.getDownTime()+ViewConfiguration.getLongPressTimeout());
+                 }
+@@ -822,9 +821,12 @@
+                     case MotionEvent.ACTION_MOVE:
+                         mDragTouchX = event.getX(); mDragTouchY = event.getY();
+                         mDragState.move(event.getX(),event.getY()); break;
+-                    case MotionEvent.ACTION_UP:
++                    case MotionEvent.ACTION_UP: {
+                         mDragHandler.removeCallbacks(mDragLongPress);
+-                        mDragState.up(event.getX(),event.getY(),event.getEventTime()); break;
++                        int[] cell = getGestureCell(event);
++                        mDragState.up(event.getX(),event.getY(),event.getEventTime(),
++                            cell[0], cell[1], gestureCenterX(cell[0]), gestureCenterY(cell[1])); break;
++                    }
+                     case MotionEvent.ACTION_CANCEL:
+                         cancelGestureDrag(); break;
+                 }
+@@ -1634,6 +1636,45 @@
+         mTerminalMultiTapToleranceCells = cells;
+     }
+ 
++    private int[] getGestureCell(MotionEvent event) {
++        MotionEvent clipped = MotionEvent.obtain(0, 0, MotionEvent.ACTION_MOVE,
++            clampGestureX(event.getX()), clampGestureY(event.getY()), 0);
++        int[] cell;
++        try { cell = getColumnAndRow(clipped, false); }
++        finally { clipped.recycle(); }
++        cell[0] = Math.max(0, Math.min(mEmulator.mColumns - 1, cell[0]));
++        cell[1] = Math.max(0, Math.min(mEmulator.mRows - 1, cell[1]));
++        return cell;
++    }
++
++    private float gestureCenterX(int column) {
++        float center = terminalFit
++            ? (GridGeometry.edge(column, getWidth(), mEmulator.mColumns)
++                + GridGeometry.edge(column + 1, getWidth(), mEmulator.mColumns)) / 2f
++            : (column + .5f) * mRenderer.mFontWidth;
++        return clampGestureX(center);
++    }
++
++    private float gestureCenterY(int row) {
++        float center = terminalFit
++            ? (GridGeometry.edge(row, getHeight(), mEmulator.mRows)
++                + GridGeometry.edge(row + 1, getHeight(), mEmulator.mRows)) / 2f
++            : mRenderer.mFontLineSpacingAndAscent + (row + .5f) * mRenderer.mFontLineSpacing;
++        return clampGestureY(center);
++    }
++
++    private float clampGestureX(float x) {
++        float right = terminalFit ? getWidth() : Math.min(getWidth(), mEmulator.mColumns * mRenderer.mFontWidth);
++        return Math.max(0f, Math.min(Math.max(0f, right - 1f), x));
++    }
++
++    private float clampGestureY(float y) {
++        float top = terminalFit ? 0f : mRenderer.mFontLineSpacingAndAscent;
++        float bottom = terminalFit ? getHeight() : Math.min(getHeight(), top + mEmulator.mRows * mRenderer.mFontLineSpacing);
++        top = Math.max(0f, Math.min(getHeight() - 1f, top));
++        return Math.max(top, Math.min(Math.max(top, bottom - 1f), y));
++    }
++
+     /** Remember custom boundaries while drag mode is enabled; apply them to local selection when disabled. */
+     public void setSelectionExtraDelimiters(String characters) {
+         mSelectionExtraDelimiters = characters == null ? "" : characters;

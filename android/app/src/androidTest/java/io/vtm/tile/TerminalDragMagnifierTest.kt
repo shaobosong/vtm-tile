@@ -141,6 +141,28 @@ class TerminalDragMagnifierTest {
         }
     }
 
+    @Test fun cellToleranceAlignsTheNewPressToTheFirstActualCell() {
+        scenario.onActivity {
+            fun press(action: Int, down: Long, col: Int, row: Int) = touch(action, down,
+                x = view.width * (col + .5f) / 8, y = view.height * (row + .5f) / 4)
+            val base = SystemClock.uptimeMillis()
+            press(MotionEvent.ACTION_DOWN,base,3,1);press(MotionEvent.ACTION_UP,base+10,3,1)
+            press(MotionEvent.ACTION_DOWN,base+50,4,1)
+            assertNull(magnifier())
+            press(MotionEvent.ACTION_UP,base+60,4,1)
+            view.setTerminalMultiTapExpansionDp(3)
+            press(MotionEvent.ACTION_DOWN,base+100,3,1);press(MotionEvent.ACTION_UP,base+110,3,1)
+            touch(MotionEvent.ACTION_DOWN,base+150,x=view.getPointX(4)+1f,y=view.getPointY(2)+1f)
+            assertNotNull(magnifier())
+            assertEquals("0:3,1:true",events.last())
+            view.setTerminalMultiTapExpansionDp(3)
+            assertNotNull(magnifier())
+            view.setTerminalMultiTapExpansionDp(0)
+            assertNull(magnifier())
+            assertEquals("cancel",events.last())
+        }
+    }
+
     @Test fun changingFontOrGridClearsTheCompletedClickChain() {
         scenario.onActivity {
             var time = SystemClock.uptimeMillis()
@@ -153,6 +175,110 @@ class TerminalDragMagnifierTest {
                 assertNull(magnifier())
                 view.cancelGestureDrag()
                 time+=1000
+            }
+        }
+    }
+
+    @Test fun toleranceUsesRenderedCellGeometryWithFitFontWidthAndLineHeightChanges() {
+        scenario.onActivity {
+            var time = SystemClock.uptimeMillis()
+            for(fit in listOf(false,true)) for(size in listOf(20,28)) {
+                view.cancelGestureDrag()
+                view.setTerminalFit(fit);view.setTextSize(size)
+                view.setCellWidthScale(if(size==20).8f else 1.3f)
+                view.setLineHeight(if(size==20)1.2f else 1.8f)
+                view.setTerminalMultiTapExpansionDp(3)
+                fun press(action:Int,offset:Long,col:Int,row:Int) {
+                    val x=(view.getPointX(col)+view.getPointX(col+1))/2f
+                    val y=(view.getPointY(row)+view.getPointY(row+1))/2f
+                    touch(action,time+offset,x=x,y=y)
+                }
+                press(MotionEvent.ACTION_DOWN,0,3,1);press(MotionEvent.ACTION_UP,10,3,1)
+                touch(MotionEvent.ACTION_DOWN,time+50,x=view.getPointX(4)+1f,y=view.getPointY(2)+1f)
+                assertNotNull(magnifier());assertEquals("0:3,1:true",events.last())
+                touch(MotionEvent.ACTION_UP,time+50,time+60,x=view.getPointX(4)+1f,y=view.getPointY(2)+1f)
+                time+=1000
+            }
+        }
+    }
+
+    @Test fun alignedDragMovesFromAnchorAndBothLensesSampleTheEffectivePoint() {
+        scenario.onActivity {
+            for(legacy in listOf(false,true)) {
+                if(!legacy && android.os.Build.VERSION.SDK_INT<29)continue
+                view.cancelGestureDrag();events.clear();view.setTerminalMultiTapExpansionDp(3)
+                val base=SystemClock.uptimeMillis()
+                val ax=(view.getPointX(2)+view.getPointX(3))/2f
+                val ay=(view.getPointY(1)+view.getPointY(2))/2f
+                val bx=view.getPointX(3)+1f
+                val by=view.getPointY(2)+1f
+                touch(MotionEvent.ACTION_DOWN,base,x=ax,y=ay)
+                touch(MotionEvent.ACTION_UP,base,base+10,x=ax,y=ay)
+                touch(MotionEvent.ACTION_DOWN,base+50,x=bx,y=by)
+                if(legacy)useLegacyLens()
+                touch(MotionEvent.ACTION_MOVE,base+50,base+60,x=bx,y=by)
+                val lens=magnifier()!!
+                fun coordinate(name:String)=lens.javaClass.getDeclaredField(name).apply{isAccessible=true}.getFloat(lens)
+                assertEquals(ax,coordinate("x"),1f);assertEquals(ay,coordinate("y"),1f)
+                assertEquals(listOf("0:2,1:true","0:2,1:false","0:2,1:true"),events)
+                if(legacy) {
+                    assertEquals(bx,coordinate("fingerX"),0f);assertEquals(by,coordinate("fingerY"),0f)
+                } else if(android.os.Build.VERSION.SDK_INT>=29) {
+                    val platform=lens.javaClass.getDeclaredField("magnifier").apply{isAccessible=true}.get(lens) as Magnifier
+                    val location=IntArray(2);view.getLocationInWindow(location)
+                    assertEquals(location[0]+bx+platform.defaultHorizontalSourceToMagnifierOffset,
+                        platform.position!!.x+platform.width/2f,1.5f)
+                }
+                val dx=view.width*2f/8;val dy=view.height/4f
+                touch(MotionEvent.ACTION_MOVE,base+50,base+70,x=bx+dx,y=by+dy)
+                assertEquals("32:4,2:true",events.last())
+                assertEquals(ax+dx,coordinate("x"),1f);assertEquals(ay+dy,coordinate("y"),1f)
+                touch(MotionEvent.ACTION_UP,base+50,base+80,x=bx+dx,y=by+dy)
+                assertEquals("0:4,2:false",events.last());assertNull(magnifier())
+            }
+        }
+    }
+
+    @Test fun firstReleaseAcrossCellOrViewportEdgeAnchorsTheCellActuallySent() {
+        scenario.onActivity {
+            view.setTerminalMultiTapExpansionDp(0)
+            val base=SystemClock.uptimeMillis()
+            val edge=view.getPointX(3).toFloat();val y=(view.getPointY(1)+view.getPointY(2))/2f
+            touch(MotionEvent.ACTION_DOWN,base,x=edge-1,y=y)
+            touch(MotionEvent.ACTION_UP,base,base+10,x=edge+1,y=y)
+            touch(MotionEvent.ACTION_DOWN,base+50,x=edge+2,y=y)
+            assertNotNull(magnifier());assertEquals("0:3,1:true",events.last())
+            view.cancelGestureDrag();events.clear()
+            view.setTerminalFit(false);view.setTextSize(20)
+            val width=view.getPointX(4);view.layout(0,0,width,view.height)
+            val rowY=(view.getPointY(1)+view.getPointY(2))/2f
+            touch(MotionEvent.ACTION_DOWN,base+100,x=width-1f,y=rowY)
+            touch(MotionEvent.ACTION_UP,base+100,base+110,x=width+1f,y=rowY)
+            touch(MotionEvent.ACTION_DOWN,base+150,x=width-1f,y=rowY)
+            assertNotNull(magnifier());assertEquals("0:3,1:true",events.last())
+            view.cancelGestureDrag()
+        }
+    }
+
+    @Test fun alignedDragClampsSourceAndRemoteCoordinatesAtBothViewportEdges() {
+        scenario.onActivity {
+            for(negative in listOf(false,true)) {
+                view.cancelGestureDrag();events.clear();view.setTerminalMultiTapExpansionDp(3)
+                val base=SystemClock.uptimeMillis()
+                val ax=view.width*.5f/8;val ay=view.height*.5f/4
+                val bx=view.getPointX(1)+1f;val by=view.getPointY(1)+1f
+                touch(MotionEvent.ACTION_DOWN,base,x=ax,y=ay)
+                touch(MotionEvent.ACTION_UP,base,base+10,x=ax,y=ay)
+                touch(MotionEvent.ACTION_DOWN,base+50,x=bx,y=by)
+                val x=if(negative)-1000f else view.width*3f
+                val y=if(negative)-1000f else view.height*3f
+                touch(MotionEvent.ACTION_MOVE,base+50,base+70,x=x,y=y)
+                assertEquals(if(negative)"32:0,0:true" else "32:7,3:true",events.last())
+                val lens=magnifier()!!
+                for((name,expected) in listOf("x" to if(negative)0f else view.width-1f,"y" to if(negative)0f else view.height-1f))
+                    assertEquals(expected,lens.javaClass.getDeclaredField(name).apply{isAccessible=true}.getFloat(lens),0f)
+                touch(MotionEvent.ACTION_UP,base+50,base+80,x=x,y=y)
+                assertEquals(if(negative)"0:0,0:false" else "0:7,3:false",events.last())
             }
         }
     }

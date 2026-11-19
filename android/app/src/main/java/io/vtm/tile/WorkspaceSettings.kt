@@ -47,7 +47,7 @@ private sealed interface SettingsDrag {
 private data class DropTarget(val row:String,val key:String?,val bounds:Rect)
 
 @OptIn(ExperimentalSharedTransitionApi::class)
-@Composable fun WorkspaceSettings(value:WorkspaceSettingsValue,onSave:(WorkspaceSettingsValue)->Unit,onDismiss:()->Unit,previewWidth:Dp?=null) {
+@Composable fun WorkspaceSettings(value:WorkspaceSettingsValue,onSave:(WorkspaceSettingsValue)->Unit,onDismiss:()->Unit,previewWidth:Dp?=null,terminalViewport:androidx.compose.ui.unit.IntSize?=null) {
     val history=remember{SettingsDraftHistory(value)}
     val draft=history.current.value
     val editor=history.current.editor
@@ -170,7 +170,9 @@ private data class DropTarget(val row:String,val key:String?,val bounds:Rect)
                             WorkspaceTrackpadSettings(history,onLoading={cursorLoading=it})
                             if(draft.terminalInputMode==TerminalInputMode.DIRECT) {
                                 Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("长按与连击拖动",style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.primary);Text("开启后直接拖动 vtm，拖动时显示放大镜；关闭时长按选区，可在菜单中发送。普通滑动仍滚屏",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)};Switch(draft.terminalGestureDrag,{history.edit{state->state.copy(terminalGestureDrag=it)}},modifier=Modifier.testTag("terminal-gesture-drag-switch"))}
-                                if(!draft.terminalGestureDrag) WorkspaceSelectionBoundarySettings(history)
+                                if(draft.terminalGestureDrag) {
+                                    WorkspaceMultiTapSettings(history,terminalViewport)
+                                } else WorkspaceSelectionBoundarySettings(history)
                             }
                             HorizontalDivider()
                             WorkspaceKeepAliveSettings(history)

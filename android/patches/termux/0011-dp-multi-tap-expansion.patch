@@ -1,0 +1,197 @@
+--- a/terminal-view/src/main/java/com/termux/view/GestureDragState.java
++++ b/terminal-view/src/main/java/com/termux/view/GestureDragState.java
+@@ -12,10 +12,10 @@
+     private final long longTimeout, doubleTimeout;
+     private final Output output;
+     private float sx, sy, x, y, lastX, lastY;
+-    private float anchorX, anchorY, startCenterX, startCenterY;
++    private float anchorX, anchorY;
++    private TapRegion startRegion, anchorRegion;
+     private long downTime, lastUp;
+     private boolean chain, moved, cellMode, lastCellMode, aligned;
+-    private int startColumn, startRow, anchorColumn, anchorRow;
+ 
+     public GestureDragState(float slop, float doubleSlop, long longTimeout, long doubleTimeout, Output output) {
+         slop2=slop*slop; doubleSlop2=doubleSlop*doubleSlop;
+@@ -27,22 +27,17 @@
+     /** Legacy pixel-based entry point retains its original absolute-coordinate behavior. */
+     public void down(float x,float y,long time) {
+         boolean next=chain && !lastCellMode && inTime(time) && distance(x,y,lastX,lastY)<=doubleSlop2;
+-        begin(x,y,time,next,false,0,0,x,y);
++        begin(x,y,time,next,null);
+     }
+-    public void down(float x,float y,long time,int column,int row,int toleranceCells) {
+-        down(x,y,time,column,row,toleranceCells,x,y);
++    /** Expansion is in pixels; the adapter converts the persisted dp value using display density. */
++    public void down(float x,float y,long time,TapRegion region,float expansion) {
++        boolean next=chain && lastCellMode && inTime(time) && anchorRegion!=null
++            && anchorRegion.contains(x,y,Math.max(0f,expansion));
++        begin(x,y,time,next,region);
+     }
+-    /** The grid adapter supplies the cell center so a chain can keep one stable remote target. */
+-    public void down(float x,float y,long time,int column,int row,int toleranceCells,float centerX,float centerY) {
+-        int tolerance=Math.max(0,Math.min(5,toleranceCells));
+-        boolean next=chain && lastCellMode && inTime(time)
+-            && Math.abs((long)column-anchorColumn)<=tolerance && Math.abs((long)row-anchorRow)<=tolerance;
+-        begin(x,y,time,next,true,column,row,centerX,centerY);
+-    }
+-    private void begin(float x,float y,long time,boolean next,boolean cells,int column,int row,float centerX,float centerY) {
++    private void begin(float x,float y,long time,boolean next,TapRegion region) {
+         release();sx=x;sy=y;downTime=time;moved=false;chain=false;
+-        cellMode=cells;aligned=next && cells;
+-        startColumn=column;startRow=row;startCenterX=centerX;startCenterY=centerY;
++        cellMode=region!=null;aligned=next && cellMode;startRegion=region;
+         this.x=aligned?anchorX:x;this.y=aligned?anchorY:y;
+         mode=next?Mode.DRAG:Mode.PENDING;
+         if(next)output.mouse(this.x,this.y,true,false);
+@@ -65,16 +60,16 @@
+         } else { x=rawX;y=rawY; }
+     }
+     public void up(float x,float y,long time) {
+-        up(x,y,time,startColumn,startRow,startCenterX,startCenterY);
++        up(x,y,time,startRegion);
+     }
+     /** For the first click use the cell actually sent at release, including a small cross-cell jitter. */
+-    public void up(float rawX,float rawY,long time,int column,int row,float centerX,float centerY) {
++    public void up(float rawX,float rawY,long time,TapRegion actualRegion) {
+         update(rawX,rawY);
+         boolean click=!moved && (mode==Mode.PENDING || (mode==Mode.DRAG && time-downTime<longTimeout));
+         if(mode==Mode.PENDING) { output.mouse(x,y,true,false);output.mouse(x,y,false,false); }
+         else release();
+-        if(click && cellMode && !aligned) {
+-            anchorColumn=column;anchorRow=row;anchorX=centerX;anchorY=centerY;
++        if(click && cellMode && !aligned && actualRegion!=null) {
++            anchorRegion=actualRegion;anchorX=actualRegion.centerX();anchorY=actualRegion.centerY();
+         }
+         chain=click;lastUp=time;lastX=sx;lastY=sy;lastCellMode=cellMode;
+         if(mode!=Mode.SCROLL)mode=Mode.IDLE;
+--- /dev/null
++++ b/terminal-view/src/main/java/com/termux/view/TapRegion.java
+@@ -0,0 +1,22 @@
++package com.termux.view;
++
++/** Pixel-space cell bounds with a Euclidean outward margin. Shared by input and preview. */
++public final class TapRegion {
++    public static final int MAX_EXPANSION_DP = 48;
++    public final float left, top, right, bottom;
++
++    public TapRegion(float left, float top, float right, float bottom) {
++        this.left=left;this.top=top;this.right=right;this.bottom=bottom;
++    }
++    public float centerX() { return (left+right)/2f; }
++    public float centerY() { return (top+bottom)/2f; }
++    public float width() { return right-left; }
++    public float height() { return bottom-top; }
++
++    public boolean contains(float x,float y,float expansion) {
++        if(expansion<=0f)return x>=left && x<right && y>=top && y<bottom;
++        float dx=Math.max(0f,Math.max(left-x,x-right));
++        float dy=Math.max(0f,Math.max(top-y,y-bottom));
++        return dx*dx+dy*dy<=expansion*expansion;
++    }
++}
+--- /dev/null
++++ b/terminal-view/src/main/java/com/termux/view/TerminalGridGeometry.java
+@@ -0,0 +1,17 @@
++package com.termux.view;
++
++/** Renderer measurements and integer fitted edges shared by terminal sizing and settings preview. */
++public final class TerminalGridGeometry {
++    private TerminalGridGeometry() {}
++    public static int columns(int width,float fontWidth) { return Math.max(4,(int)(width/fontWidth)); }
++    public static int rows(int height,boolean fit,int padding,int spacing) {
++        return Math.max(4,(height-(fit?0:padding))/spacing);
++    }
++    public static TapRegion cell(int column,int row,int columns,int rows,int width,int height,
++                                 boolean fit,float fontWidth,int spacing,int padding) {
++        return fit
++            ? new TapRegion(GridGeometry.edge(column,width,columns),GridGeometry.edge(row,height,rows),
++                GridGeometry.edge(column+1,width,columns),GridGeometry.edge(row+1,height,rows))
++            : new TapRegion(column*fontWidth,padding+row*spacing,(column+1)*fontWidth,padding+(row+1)*spacing);
++    }
++}
+--- a/terminal-view/src/main/java/com/termux/view/TerminalView.java
++++ b/terminal-view/src/main/java/com/termux/view/TerminalView.java
+@@ -86,7 +86,7 @@
+     private final Handler mDragHandler = new Handler(Looper.getMainLooper());
+     private final Runnable mDragLongPress = this::handleDragLongPress;
+     private DragMagnifier mDragMagnifier;
+-    private int mTerminalMultiTapToleranceCells;
++    private int mTerminalMultiTapExpansionDp;
+     private String mSelectionExtraDelimiters = "";
+     private int mDragColumns, mDragRows;
+     private float mDragTouchX, mDragTouchY;
+@@ -807,8 +807,8 @@
+                     mScroller.abortAnimation(); requestFocus();
+                     mDragTouchX = event.getX(); mDragTouchY = event.getY();
+                     int[] cell = getGestureCell(event);
+-                    mDragState.down(event.getX(),event.getY(),event.getEventTime(),
+-                        cell[0], cell[1], mTerminalMultiTapToleranceCells, gestureCenterX(cell[0]), gestureCenterY(cell[1]));
++                    mDragState.down(event.getX(),event.getY(),event.getEventTime(),gestureRegion(cell),
++                        mTerminalMultiTapExpansionDp * getResources().getDisplayMetrics().density);
+                     mDragHandler.removeCallbacks(mDragLongPress);
+                     mDragHandler.postAtTime(mDragLongPress,event.getDownTime()+ViewConfiguration.getLongPressTimeout());
+                 }
+@@ -824,8 +824,7 @@
+                     case MotionEvent.ACTION_UP: {
+                         mDragHandler.removeCallbacks(mDragLongPress);
+                         int[] cell = getGestureCell(event);
+-                        mDragState.up(event.getX(),event.getY(),event.getEventTime(),
+-                            cell[0], cell[1], gestureCenterX(cell[0]), gestureCenterY(cell[1])); break;
++                        mDragState.up(event.getX(),event.getY(),event.getEventTime(),gestureRegion(cell)); break;
+                     }
+                     case MotionEvent.ACTION_CANCEL:
+                         cancelGestureDrag(); break;
+@@ -1221,8 +1220,8 @@
+         if (viewWidth == 0 || viewHeight == 0 || (mTermSession == null && directInput == null)) return;
+ 
+         // Set to 80 and 24 if you want to enable vttest.
+-        int newColumns = Math.max(4, (int) (viewWidth / mRenderer.mFontWidth));
+-        int newRows = Math.max(4, (viewHeight - (terminalFit ? 0 : mRenderer.mFontLineSpacingAndAscent)) / mRenderer.mFontLineSpacing);
++        int newColumns = TerminalGridGeometry.columns(viewWidth,mRenderer.mFontWidth);
++        int newRows = TerminalGridGeometry.rows(viewHeight,terminalFit,mRenderer.mFontLineSpacingAndAscent,mRenderer.mFontLineSpacing);
+ 
+         if(directInput!=null){directInput.resize(newColumns,newRows);return;}
+         if (mEmulator == null || (newColumns != mEmulator.mColumns || newRows != mEmulator.mRows)) {
+@@ -1629,11 +1628,11 @@
+         if (enabled) stopTextSelectionMode(true);
+     }
+ 
+-    public void setTerminalMultiTapToleranceCells(int cells) {
+-        cells = Math.max(0, Math.min(5, cells));
+-        if (mTerminalMultiTapToleranceCells == cells) return;
++    public void setTerminalMultiTapExpansionDp(int dp) {
++        dp = Math.max(0, Math.min(TapRegion.MAX_EXPANSION_DP, dp));
++        if (mTerminalMultiTapExpansionDp == dp) return;
+         cancelGestureDrag();
+-        mTerminalMultiTapToleranceCells = cells;
++        mTerminalMultiTapExpansionDp = dp;
+     }
+ 
+     private int[] getGestureCell(MotionEvent event) {
+@@ -1647,20 +1646,11 @@
+         return cell;
+     }
+ 
+-    private float gestureCenterX(int column) {
+-        float center = terminalFit
+-            ? (GridGeometry.edge(column, getWidth(), mEmulator.mColumns)
+-                + GridGeometry.edge(column + 1, getWidth(), mEmulator.mColumns)) / 2f
+-            : (column + .5f) * mRenderer.mFontWidth;
+-        return clampGestureX(center);
+-    }
+-
+-    private float gestureCenterY(int row) {
+-        float center = terminalFit
+-            ? (GridGeometry.edge(row, getHeight(), mEmulator.mRows)
+-                + GridGeometry.edge(row + 1, getHeight(), mEmulator.mRows)) / 2f
+-            : mRenderer.mFontLineSpacingAndAscent + (row + .5f) * mRenderer.mFontLineSpacing;
+-        return clampGestureY(center);
++    private TapRegion gestureRegion(int[] cell) {
++        TapRegion region=TerminalGridGeometry.cell(cell[0],cell[1],mEmulator.mColumns,mEmulator.mRows,getWidth(),getHeight(),
++            terminalFit,mRenderer.mFontWidth,mRenderer.mFontLineSpacing,mRenderer.mFontLineSpacingAndAscent);
++        return new TapRegion(Math.max(0f,Math.min(getWidth(),region.left)),Math.max(0f,Math.min(getHeight(),region.top)),
++            Math.max(0f,Math.min(getWidth(),region.right)),Math.max(0f,Math.min(getHeight(),region.bottom)));
+     }
+ 
+     private float clampGestureX(float x) {

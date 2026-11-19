@@ -53,6 +53,8 @@ struct mouse_replay : input::mouse {
     core targets;
     std::vector<fp2d> clicks;
     int doubles = 0;
+    int multiples = 0;
+    std::vector<fp2d> drag_origins;
     int drag_starts = 0;
     int drag_stops = 0;
     int wheels = 0;
@@ -69,7 +71,8 @@ struct mouse_replay : input::mouse {
         coord = prime;
         if (event == (input::key::MouseClick | 1)) clicks.push_back(coord);
         if (event == (input::key::MouseDoubleClick | 1)) ++doubles;
-        if (event == (input::key::MouseDragStart | 1)) ++drag_starts;
+        if (event == (input::key::MouseMultiClick | 1)) ++multiples;
+        if (event == (input::key::MouseDragStart | 1)) { ++drag_starts;drag_origins.push_back(pressxy); }
         if (event == (input::key::MouseDragStop | 1)) ++drag_stops;
         if (event == input::key::MouseWheel) wheels += whlsi;
     }
@@ -132,6 +135,38 @@ bool replay_mouse_events() {
     sender.mouse(0, { 3, 2 }, false, 0);
     receiver.feed(sender);
     return receiver.pressed == 1 << input::mouse::buttons::right;
+}
+
+void replay_aligned_clicks() {
+    client sender;
+    mouse_replay receiver;
+    const twod anchor{ 3, 2 };
+    // The Android gesture replay asserts these same effective cells for three
+    // physical presses at A, A+(1,1), A+(-1,-1), with sub-threshold jitter.
+    for (int count = 0; count < 3; ++count) {
+        sender.mouse(0, anchor, true, 0);
+        sender.mouse(32, anchor, true, 0); // Same-cell motion cannot introduce a drag.
+        sender.mouse(0, anchor, false, 0);
+        receiver.feed(sender);
+    }
+    client::require(receiver.clicks == std::vector<fp2d>{ anchor, anchor, anchor }
+        && receiver.doubles == 1 && receiver.multiples == 1 && receiver.drag_starts == 0);
+
+    sender.mouse(0, anchor, true, 0);
+    sender.mouse(32, anchor + twod{ 2, 1 }, true, 0);
+    sender.mouse(0, anchor + twod{ 2, 1 }, false, 0);
+    receiver.feed(sender);
+    client::require(receiver.drag_origins == std::vector<fp2d>{ anchor }
+        && receiver.drag_stops == 1 && receiver.clicks.size() == 3 && receiver.pressed == 0);
+
+    client raw_sender;
+    mouse_replay raw_receiver;
+    for (twod position : { anchor, anchor + twod{ 1, 0 } }) {
+        raw_sender.mouse(0, position, true, 0);
+        raw_sender.mouse(0, position, false, 0);
+        raw_receiver.feed(raw_sender);
+    }
+    client::require(raw_receiver.doubles == 0 && raw_receiver.clicks.size() == 2);
 }
 
 struct snapshot_cell {
@@ -311,6 +346,7 @@ int main(){
   if(!rejected)return 4;
   replay_committed_text();
   if (!replay_mouse_events()) return 11;
+  replay_aligned_clicks();
   replay_display_frames();
   std::cout<<"DirectVT frame, snapshot, and input replays passed\n";
  }catch(const std::exception& e){std::cerr<<e.what();return 5;}

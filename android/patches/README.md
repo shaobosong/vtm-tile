@@ -82,6 +82,22 @@ Initial expansion stays on one row. Handle movement, text extraction and remote
 selection drag use their existing paths. The pure Java boundary helper supports
 process-free JVM coverage.
 
+`0010-multi-tap-alignment.patch` upgrades cell tolerance to fixed-anchor alignment.
+The first emitted click cell anchors subsequent presses and releases; aligned
+jitter below touch slop emits no motion. Actual dragging follows the finger's
+relative pixel displacement from that cell center. A completed drag, timeout,
+out-of-range press or interruption breaks the chain. Grid clipping is shared by
+mouse output and magnifier sampling. The lens samples the effective operation
+point while its window follows the finger, on both platform and Android 9 paths.
+Existing settings keys and wire formats remain unchanged.
+
+`0011-dp-multi-tap-expansion.patch` replaces the cell-count margin with an
+independent 0–48 dp setting (default 0). Repeated presses use raw touch positions
+and Euclidean distance from the first emitted cell rectangle; zero preserves
+half-open cell ownership. The fixed anchor and relative dragging from 0010 remain.
+Pure TapRegion and TerminalGridGeometry helpers share membership, requested-grid
+sizing and fitted integer cell edges with the app’s live settings preview.
+
 To change a dependency, edit a disposable exported tree, generate a unified Git
 patch against the pinned commit (including added files), and add it to `series`.
 Keep patch files in LF format. Never commit changes inside a submodule as a

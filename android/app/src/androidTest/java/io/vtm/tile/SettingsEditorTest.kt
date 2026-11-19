@@ -42,6 +42,32 @@ class SettingsEditorTest {
         compose.onNodeWithText("取消").performClick()
         compose.runOnIdle{assertEquals("/:",saved.terminalSelectionExtraDelimiters)}
     }
+    @Test fun multiTapToleranceIsConditionalUndoableAndSavedWithTheDraft() {
+        var saved=WorkspaceSettingsValue(terminalMultiTapExpansionDp=3)
+        var open by mutableStateOf(true)
+        compose.setContent{MaterialTheme{if(open)WorkspaceSettings(saved,{saved=it},{open=false})}}
+        compose.onNodeWithTag("multi-tap-expansion-slider").assertDoesNotExist()
+        compose.onNodeWithTag("terminal-gesture-drag-switch").performScrollTo().performClick()
+        compose.onNodeWithTag("multi-tap-expansion-slider").performScrollTo()
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress){it(1f)}
+        compose.runOnIdle{assertEquals(3,saved.terminalMultiTapExpansionDp)}
+        compose.onNodeWithContentDescription("撤销").performClick()
+        compose.onNodeWithTag("multi-tap-expansion-row").performScrollTo()
+        compose.onNode(hasText("3 dp") and hasAnyAncestor(hasTestTag("multi-tap-expansion-row"))).assertExists()
+        compose.onNodeWithContentDescription("重做").performClick()
+        compose.onNode(hasText("恢复默认") and hasAnyAncestor(hasTestTag("multi-tap-expansion-row"))).performClick()
+        compose.onNode(hasText("0 dp") and hasAnyAncestor(hasTestTag("multi-tap-expansion-row"))).assertExists()
+        compose.onNodeWithContentDescription("撤销").performClick()
+        compose.onNodeWithTag("input-mode-trackpad").performScrollTo().performClick()
+        compose.onNodeWithTag("multi-tap-expansion-slider").assertDoesNotExist()
+        compose.onNodeWithTag("input-mode-direct").performClick()
+        compose.onNodeWithText("保存").performClick()
+        compose.runOnIdle{assertEquals(1,saved.terminalMultiTapExpansionDp);assertTrue(saved.terminalGestureDrag);open=true}
+        compose.onNodeWithTag("multi-tap-expansion-slider").performScrollTo()
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress){it(4f)}
+        compose.onNodeWithText("取消").performClick()
+        compose.runOnIdle{assertEquals(1,saved.terminalMultiTapExpansionDp)}
+    }
     @Test fun trackpadModeIsAnUndoableDraftAndDisablesOnlyDirectTouchDrag() {
         var saved=WorkspaceSettingsValue(terminalGestureDrag=true)
         var open by mutableStateOf(true)

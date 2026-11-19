@@ -21,6 +21,20 @@ class SettingsHistoryTest {
         history.undo();assertEquals("😀.",history.finish().terminalSelectionExtraDelimiters)
         assertEquals("",WorkspaceSettingsValue().terminalSelectionExtraDelimiters)
     }
+    @Test fun multiTapToleranceParticipatesInDraftTransactionsAndModeSwitchesRetainIt() {
+        val saved=WorkspaceSettingsValue(terminalMultiTapExpansionDp=3)
+        val history=SettingsDraftHistory(saved)
+        val token=history.begin()
+        history.preview(token){it.copy(terminalMultiTapExpansionDp=1)}
+        history.commit(token)
+        assertEquals(1,history.current.value.terminalMultiTapExpansionDp)
+        assertEquals(3,saved.terminalMultiTapExpansionDp)
+        history.undo();assertEquals(3,history.current.terminalMultiTapExpansionDp)
+        history.redo();assertEquals(1,history.current.terminalMultiTapExpansionDp)
+        history.edit{it.copy(terminalInputMode=TerminalInputMode.TRACKPAD)}
+        assertEquals(1,history.finish().terminalMultiTapExpansionDp)
+        assertEquals(0,WorkspaceSettingsValue().terminalMultiTapExpansionDp)
+    }
     @Test fun batchAdditionsKeepSelectionOrderAndUndoAsOneStep() {
         val saved=WorkspaceSettingsValue(layout=KeyLayout(rows=listOf(listOf("esc","ctrl"))))
         val history=SettingsDraftHistory(saved)
