@@ -25,7 +25,7 @@ class KeyboardDeckGeometryTest {
         assertEquals(250f/360f,scale,.0001f)
         assertEquals(6,source.columns)
         assertEquals(listOf("f1","f2","f3","f4","f5","f6"),source.rows[3].cells)
-        assertEquals(64,source.rows.flatMap{it.cells}.filterNotNull().size)
+        assertEquals(66,source.rows.flatMap{it.cells}.filterNotNull().size)
     }
     @Test fun largeFontSourceKeepsItsOwnColumnCountWhenTheSelectorIsSmaller() {
         val large=KeyboardDeckMetrics(64.dp,40.dp)

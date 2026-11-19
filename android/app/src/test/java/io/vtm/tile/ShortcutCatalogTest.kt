@@ -8,8 +8,8 @@ class ShortcutCatalogTest {
         val expected=listOf("Esc")+(1..12).map{"F$it"}+
             "`~!@#\$%^&*()-_=+".map{it.toString()}+listOf("Tab")+
             "[]{}\\|;:'\"".map{it.toString()}+listOf("Enter","Shift")+
-            ",.<>/?".map{it.toString()}+listOf("Ctrl","Alt","Ins","Home","PgUp","⌦","End","PgDn","↑","←","↓","→","断开","粘贴","触摸板","键盘")
-        assertEquals(64,ShortcutKeys.all.size)
+            ",.<>/?".map{it.toString()}+listOf("Ctrl","Alt","␣","⌫","Ins","Home","PgUp","⌦","End","PgDn","↑","←","↓","→","断开","粘贴","触摸板","键盘")
+        assertEquals(66,ShortcutKeys.all.size)
         assertEquals(expected,ShortcutKeys.all.map{it.label})
         for(pair in listOf("()","[]","{}","<>")) {
             val first=ShortcutKeys.all.indexOfFirst{it.text==pair[0].toString()}
@@ -17,14 +17,14 @@ class ShortcutCatalogTest {
         }
         assertEquals(listOf("disconnect","paste","trackpad","keyboard"),ShortcutKeys.all.takeLast(4).map{it.id})
     }
-    @Test fun all32PunctuationCharactersRemainButSpaceAndBackspaceAreRemoved() {
+    @Test fun all32PunctuationCharactersRemainAlongsideSpaceAndBackspace() {
         val expected=(33..126).map{it.toChar()}.filter{!it.isLetterOrDigit()}.toSet()
         val punctuation=ShortcutKeys.all.filter{it.isTextInput && it.text.length==1 && it.text[0] in expected}
         assertEquals(32,expected.size)
         assertEquals(expected,punctuation.map{it.text.single()}.toSet())
         assertEquals(32,punctuation.size)
-        assertFalse("space" in ShortcutKeys.byId)
-        assertFalse("backspace" in ShortcutKeys.byId)
+        assertTrue("space" in ShortcutKeys.byId)
+        assertTrue("backspace" in ShortcutKeys.byId)
         assertEquals(ShortcutKeys.all.size,ShortcutKeys.all.map{it.id}.toSet().size)
     }
     @Test fun existingIdsAndLayoutsRemainCompatible() {

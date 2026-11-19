@@ -21,6 +21,7 @@ object ShortcutKeys {
         add(Shortcut("shift","Shift"))
         symbols(",.<>/?")
         add(Shortcut("ctrl","Ctrl"));add(Shortcut("alt","Alt"))
+        add(Shortcut("space","␣",32,20," "));add(Shortcut("backspace","⌫",8,22,"\b"))
         add(Shortcut("insert","Ins",45,74));add(Shortcut("home","Home",36,44));add(Shortcut("page_up","PgUp",33,38))
         add(Shortcut("delete","⌦",46,76));add(Shortcut("end","End",35,42));add(Shortcut("page_down","PgDn",34,40))
         add(Shortcut("up","↑",38,48));add(Shortcut("left","←",37,46));add(Shortcut("down","↓",40,52));add(Shortcut("right","→",39,50))

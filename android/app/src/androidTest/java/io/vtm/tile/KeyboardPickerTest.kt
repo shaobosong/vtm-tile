@@ -15,6 +15,27 @@ import org.junit.Test
 /** No terminal, clipboard, connection, or native session. */
 class KeyboardPickerTest {
     @get:Rule val compose=createComposeRule()
+    @Test fun spaceAndBackspaceCanBeAddedAndBackspaceCanReplaceSpace() {
+        val batches=mutableListOf<List<String>>()
+        var open by mutableStateOf(true)
+        var replacing by mutableStateOf(false)
+        compose.setContent{MaterialTheme{if(open)KeyboardPicker(1,replacing,if(replacing)"space" else null,
+            onConfirm={batches.add(it.map{key->key.id})},onDismiss={open=false},referenceWidth=360.dp)}}
+        key("空格").performClick().assertIsSelected()
+        key("回退").performClick().assertIsSelected()
+        compose.runOnIdle{assertTrue(batches.isEmpty())}
+        compose.onNodeWithText("完成").performClick()
+        compose.runOnIdle {
+            assertEquals(listOf(listOf("space","backspace")),batches)
+            replacing=true;open=true
+        }
+        key("空格").assertIsSelected()
+        key("回退").performClick().assertIsSelected()
+        key("空格").assertIsNotSelected()
+        compose.onNodeWithText("完成").performClick()
+        compose.runOnIdle{assertEquals(listOf(listOf("space","backspace"),listOf("backspace")),batches)}
+    }
+
     private fun key(label:String):SemanticsNodeInteraction {
         compose.onNodeWithTag("key-picker").performScrollToNode(hasContentDescription(label))
         return compose.onNode(hasContentDescription(label) and hasAnyAncestor(hasTestTag("keyboard-picker-dialog")))

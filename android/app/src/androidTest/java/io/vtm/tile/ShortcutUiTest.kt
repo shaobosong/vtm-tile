@@ -10,6 +10,11 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.TextLayoutResult
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -76,6 +81,37 @@ class ShortcutUiTest {
             }
         }
     }
+    @Test fun spaceBackspaceAndDeleteUseTheSameTextStyleAndNaturalGlyphPosition() {
+        var scale by mutableFloatStateOf(1f)
+        compose.setContent {
+            val density=LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density,scale)) {
+                MaterialTheme {Surface {Column {
+                    for(id in listOf("space","backspace","delete"))Row {
+                        val key=ShortcutKeys.byId.getValue(id)
+                        ShortcutContent(key)
+                        Text(key.label,Modifier.testTag("reference-$id"),style=MaterialTheme.typography.labelMedium.copy(fontSize=12.sp))
+                    }
+                }}}
+            }
+        }
+        for(fontScale in listOf(1f,2f)) {
+            compose.runOnIdle{scale=fontScale}
+            for((id,glyph) in listOf("space" to "␣","backspace" to "⌫","delete" to "⌦")) {
+                val actual=compose.onNodeWithTag("shortcut-content-$id")
+                val reference=compose.onNodeWithTag("reference-$id")
+                actual.assertTextEquals(glyph)
+                val layouts=mutableListOf<TextLayoutResult>()
+                actual.performSemanticsAction(SemanticsActions.GetTextLayoutResult){it(layouts)}
+                reference.performSemanticsAction(SemanticsActions.GetTextLayoutResult){it(layouts)}
+                assertEquals(2,layouts.size)
+                assertEquals(layouts[1].size,layouts[0].size)
+                assertEquals(layouts[1].firstBaseline,layouts[0].firstBaseline,0f)
+                assertEquals(layouts[1].layoutInput.style,layouts[0].layoutInput.style)
+            }
+        }
+    }
+
     @Test fun animatedScrollTapStopsAndExecutesWhileDraggingDoesNotType() {
         lateinit var scroll:ScrollState
         lateinit var scope:CoroutineScope

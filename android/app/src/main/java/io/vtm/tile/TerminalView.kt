@@ -13,7 +13,7 @@ internal fun shortcutAndroidKeyCode(vk:Int):Int?=when(vk) {
     8->KeyEvent.KEYCODE_DEL;9->KeyEvent.KEYCODE_TAB;13->KeyEvent.KEYCODE_ENTER;27->KeyEvent.KEYCODE_ESCAPE
     33->KeyEvent.KEYCODE_PAGE_UP;34->KeyEvent.KEYCODE_PAGE_DOWN;35->KeyEvent.KEYCODE_MOVE_END;36->KeyEvent.KEYCODE_MOVE_HOME
     37->KeyEvent.KEYCODE_DPAD_LEFT;38->KeyEvent.KEYCODE_DPAD_UP;39->KeyEvent.KEYCODE_DPAD_RIGHT;40->KeyEvent.KEYCODE_DPAD_DOWN
-    45->KeyEvent.KEYCODE_INSERT;46->KeyEvent.KEYCODE_FORWARD_DEL
+    32->KeyEvent.KEYCODE_SPACE;45->KeyEvent.KEYCODE_INSERT;46->KeyEvent.KEYCODE_FORWARD_DEL
     in 112..123->KeyEvent.KEYCODE_F1+vk-112
     else->null
 }

@@ -8,8 +8,8 @@ class KeyboardDeckLayoutTest {
         val rows=KeyboardDeckLayout.rows()
         assertEquals(11,rows.size)
         assertEquals(listOf("esc","tab","enter","ctrl","alt","shift"),rows[0].cells)
-        assertEquals(listOf("insert","home","page_up",null,"up",null),rows[1].cells)
-        assertEquals(listOf("delete","end","page_down","left","down","right"),rows[2].cells)
+        assertEquals(listOf("space","insert","page_up","home","up","end"),rows[1].cells)
+        assertEquals(listOf("backspace","delete","page_down","left","down","right"),rows[2].cells)
         assertEquals((1..6).map{"f"+it},rows[3].cells)
         assertEquals((7..12).map{"f"+it},rows[4].cells)
         assertEquals(listOf("slash","symbol-63","paste","trackpad","keyboard","disconnect"),rows.last().cells)
@@ -20,7 +20,7 @@ class KeyboardDeckLayoutTest {
             val rows=KeyboardDeckLayout.rows(columns)
             val ids=rows.flatMap{it.cells}.filterNotNull()
             assertTrue(rows.all{it.cells.size==columns})
-            assertEquals(64,ids.size)
+            assertEquals(66,ids.size)
             assertEquals(ShortcutKeys.byId.keys,ids.toSet())
         }
     }

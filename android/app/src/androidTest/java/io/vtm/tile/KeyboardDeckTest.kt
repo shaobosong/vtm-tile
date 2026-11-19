@@ -18,6 +18,27 @@ import org.junit.Test
 class KeyboardDeckTest {
     @get:Rule val compose=createComposeRule()
 
+    @Test fun navigationRowsKeepSixKeysInRequestedOrder() {
+        compose.setContent{MaterialTheme {
+            Box(Modifier.requiredSize(360.dp,280.dp)) {
+                val metrics=rememberKeyboardDeckMetrics()
+                KeyboardDeck(metrics){key,modifier->ShortcutButton(key,modifier,click={},height=metrics.height)}
+            }
+        }}
+        val labels=listOf(listOf("空格","Insert","PgUp","Home","↑","End"),
+            listOf("回退","Delete","PgDn","←","↓","→"))
+        val rows=labels.map{row->row.map{compose.onNodeWithContentDescription(it).getUnclippedBoundsInRoot()}}
+        for(row in rows) {
+            assertEquals(1,row.map{it.top}.distinct().size)
+            assertTrue(row.zipWithNext().all{(left,right)->left.right<right.left})
+            assertEquals(1,row.map{it.right-it.left}.distinct().size)
+            assertEquals(1,row.map{it.bottom-it.top}.distinct().size)
+        }
+        assertEquals(2f,(rows[1][0].top-rows[0][0].bottom).value,.5f)
+        compose.onNodeWithTag("shortcut-content-space",useUnmergedTree=true).assertTextEquals("␣")
+        compose.onNodeWithTag("shortcut-content-backspace",useUnmergedTree=true).assertTextEquals("⌫")
+    }
+
     @Test fun verticalCatalogueFitsWidthsAndLargeFontsWithoutClippingLongLabels(){
         var width by mutableStateOf(320.dp)
         var height by mutableStateOf(280.dp)

@@ -19,7 +19,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-val Shortcut.accessibleLabel:String get()=when(id){"insert"->"Insert";"delete"->"Delete";"trackpad"->"切换触摸板模式";else->label}
+val Shortcut.accessibleLabel:String get()=when(id){"space"->"空格";"backspace"->"回退";"insert"->"Insert";"delete"->"Delete";"trackpad"->"切换触摸板模式";else->label}
 val Shortcut.isTextInput:Boolean get()=vk==0 && text.isNotEmpty()
 
 /** Shared by the picker, previews, editor and live bar; no font-dependent action emoji. */
