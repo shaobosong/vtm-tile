@@ -53,6 +53,15 @@ retain fragment clipping. Font fitting still handles genuinely oversized glyphs.
 handler, and labels the selection drag action Apply. Copy, Paste and the existing
 selection drag behavior are preserved, along with upstream public interfaces.
 
+`0007-line-height.patch` adds optional line heights in text-size multiples,
+matching Windows Terminal's em units. Unset values retain the original font
+metrics and top padding. Custom heights center the baseline without changing
+text size, and share cell geometry across sizing, backgrounds, built-in glyphs,
+scrolling, pointer input and selection. Font and width changes retain the
+configured height. Extremely short cells cannot produce negative glyph scales.
+The app always supplies an explicit multiplier (default 1.20); metric-based
+defaults remain available through the legacy renderer interfaces.
+
 To change a dependency, edit a disposable exported tree, generate a unified Git
 patch against the pinned commit (including added files), and add it to `series`.
 Keep patch files in LF format. Never commit changes inside a submodule as a

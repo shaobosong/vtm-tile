@@ -1,0 +1,154 @@
+--- a/terminal-view/src/main/java/com/termux/view/TerminalRenderer.java
++++ b/terminal-view/src/main/java/com/termux/view/TerminalRenderer.java
+@@ -44,11 +44,10 @@
+         paint.setFakeBoldText(bold && (fakeBold==null || fakeBold[style]));
+         paint.setTextSkewX(italic && (fakeItalic==null || fakeItalic[style]) ? -0.35f : 0f);
+     }
+-    /** The {@link Paint#getFontSpacing()}. See http://www.fampennings.nl/maarten/android/08numgrid/font.png */
++    /** Cell height, either from font metrics or an explicit text-size multiplier. */
+     final int mFontLineSpacing;
+-    /** The {@link Paint#ascent()}. See http://www.fampennings.nl/maarten/android/08numgrid/font.png */
+-    private final int mFontAscent;
+-    /** The {@link #mFontLineSpacing} + {@link #mFontAscent}. */
++    private final float mFontBaseline;
++    /** Original top padding, independent of the configured cell height. */
+     final int mFontLineSpacingAndAscent;
+ 
+     private final float[] asciiMeasures = new float[127];
+@@ -57,6 +56,10 @@
+         this(textSize,typeface,1f);
+     }
+     public TerminalRenderer(int textSize, Typeface typeface, float cellWidthScale) {
++        this(textSize,typeface,cellWidthScale,0f);
++    }
++    /** A zero or non-finite lineHeight follows font metrics. Other values are em units. */
++    public TerminalRenderer(int textSize, Typeface typeface, float cellWidthScale, float lineHeight) {
+         mTextSize = textSize;
+         mTypeface = typeface;
+ 
+@@ -65,9 +68,12 @@
+         mTextPaint.setTextSize(textSize);
+         mMeasurePaint.set(mTextPaint);
+ 
+-        mFontLineSpacing = (int) Math.ceil(mTextPaint.getFontSpacing());
+-        mFontAscent = (int) Math.ceil(mTextPaint.ascent());
+-        mFontLineSpacingAndAscent = mFontLineSpacing + mFontAscent;
++        final int naturalHeight = (int) Math.ceil(mTextPaint.getFontSpacing());
++        final int naturalAscent = (int) Math.ceil(mTextPaint.ascent());
++        final boolean automatic = !Float.isFinite(lineHeight) || lineHeight == 0f;
++        mFontLineSpacing = automatic ? naturalHeight : Math.max(1, Math.round(textSize * Math.max(.1f, Math.min(10f,lineHeight))));
++        mFontBaseline = -naturalAscent + Math.round((mFontLineSpacing - naturalHeight) / 2f);
++        mFontLineSpacingAndAscent = naturalHeight + naturalAscent;
+         mNaturalFontWidth=mTextPaint.measureText("X");
+         mFontWidth = mNaturalFontWidth * cellWidthScale;
+ 
+@@ -324,12 +330,12 @@
+         if (directPass != 1 && (customBackground ? (!defaultBackground || reverseVideoHere) : backColor != palette[TextStyle.COLOR_INDEX_BACKGROUND])) {
+             // Only draw non-default background.
+             mBackgroundPaint.setColor(backColor);
+-            canvas.drawRect(left, y - mFontLineSpacingAndAscent + mFontAscent, right, y, mBackgroundPaint);
++            canvas.drawRect(left, y - mFontLineSpacing, right, y, mBackgroundPaint);
+         }
+ 
+         if (cursor != 0) {
+             mTextPaint.setColor(cursor);
+-            float cursorHeight = mFontLineSpacingAndAscent - mFontAscent;
++            float cursorHeight = mFontLineSpacing;
+             if (cursorStyle == TerminalEmulator.TERMINAL_CURSOR_STYLE_UNDERLINE) cursorHeight /= 4.;
+             float cursorRight = cursorStyle == TerminalEmulator.TERMINAL_CURSOR_STYLE_BAR ? left + (right - left) / 4 : right;
+             canvas.drawRect(left, y - cursorHeight, cursorRight, y, mTextPaint);
+@@ -355,7 +361,7 @@
+             mTextPaint.setStrikeThruText(false);
+             mTextPaint.setColor(foreColor);
+ 
+-            final float baseline = y - mFontLineSpacingAndAscent;
++            final float baseline = y - mFontLineSpacing + mFontBaseline;
+             final int codePoint = Character.codePointAt(text, startCharIndex, startCharIndex + runWidthChars);
+             final boolean builtin = runWidthChars == Character.charCount(codePoint) && BuiltinGlyphData.supports(codePoint);
+             final int save = canvas.save();
+@@ -401,6 +407,10 @@
+         return mFontWidth;
+     }
+ 
++    public int getTopPadding() {
++        return mFontLineSpacingAndAscent;
++    }
++
+     public int getFontLineSpacing() {
+         return mFontLineSpacing;
+     }
+--- a/terminal-view/src/main/java/com/termux/view/TerminalView.java
++++ b/terminal-view/src/main/java/com/termux/view/TerminalView.java
+@@ -606,6 +606,19 @@
+     private Typeface[] fontStyles;
+     private boolean[] styleBold, styleItalic;
+     private float cellWidthScale=1f;
++    private float lineHeight=0f;
++    /** Zero restores the font's natural height; explicit values are text-size multiples. */
++    public void setLineHeight(float value) {
++        value=!Float.isFinite(value) || value==0f ? 0f : Math.max(.1f,Math.min(10f,value));
++        if(value==lineHeight)return;
++        lineHeight=value;
++        resetScrollGesture(true);
++        mScroller.abortAnimation();
++        cancelGestureDrag();
++        stopTextSelectionMode(true);
++        setTextSize(mRenderer.mTextSize);
++        invalidate();
++    }
+     public void setFontStyles(Typeface[] faces,boolean[] bold,boolean[] italic) {
+         fontStyles=faces.clone();styleBold=bold.clone();styleItalic=italic.clone();
+         setTypeface(faces[0]);
+@@ -619,13 +632,13 @@
+         if(fontStyles!=null)mRenderer.setFontStyles(fontStyles,styleBold,styleItalic);
+     }
+     public void setTextSize(int textSize) {
+-        mRenderer = new TerminalRenderer(textSize, mRenderer == null ? Typeface.MONOSPACE : mRenderer.mTypeface,cellWidthScale);
++        mRenderer = new TerminalRenderer(textSize, mRenderer == null ? Typeface.MONOSPACE : mRenderer.mTypeface,cellWidthScale,lineHeight);
+         applyFontStyles();
+         updateSize();
+     }
+ 
+     public void setTypeface(Typeface newTypeface) {
+-        mRenderer = new TerminalRenderer(mRenderer.mTextSize, newTypeface,cellWidthScale);
++        mRenderer = new TerminalRenderer(mRenderer.mTextSize, newTypeface,cellWidthScale,lineHeight);
+         applyFontStyles();
+         updateSize();
+         invalidate();
+@@ -654,7 +667,7 @@
+      */
+     public int[] getColumnAndRow(MotionEvent event, boolean relativeToScroll) {
+         int column = terminalFit ? GridGeometry.cellAt(event.getX(), getWidth(), mEmulator.mColumns) : (int) (event.getX() / mRenderer.mFontWidth);
+-        int row = terminalFit ? GridGeometry.cellAt(event.getY(), getHeight(), mEmulator.mRows) : (int) ((event.getY() - mRenderer.mFontLineSpacingAndAscent) / mRenderer.mFontLineSpacing);
++        int row = terminalFit ? GridGeometry.cellAt(event.getY(), getHeight(), mEmulator.mRows) : (int) Math.floor((event.getY() - mRenderer.mFontLineSpacingAndAscent) / mRenderer.mFontLineSpacing);
+         if (relativeToScroll) {
+             row += mTopRow;
+         }
+@@ -1220,7 +1233,7 @@
+     }
+ 
+     public int getCursorY(float y) {
+-        return terminalFit ? GridGeometry.cellAt(y, getHeight(), mEmulator.mRows) + mTopRow : (int) (((y - 40) / mRenderer.mFontLineSpacing) + mTopRow);
++        return terminalFit ? GridGeometry.cellAt(y, getHeight(), mEmulator.mRows) + mTopRow : (int) Math.floor((y - mRenderer.mFontLineSpacingAndAscent) / mRenderer.mFontLineSpacing) + mTopRow;
+     }
+ 
+     public int getPointX(int cx) {
+@@ -1231,7 +1244,7 @@
+     }
+ 
+     public int getPointY(int cy) {
+-        return terminalFit ? GridGeometry.edge(cy - mTopRow, getHeight(), mEmulator.mRows) : Math.round((cy - mTopRow) * getCellHeight());
++        return terminalFit ? GridGeometry.edge(cy - mTopRow, getHeight(), mEmulator.mRows) : Math.round(mRenderer.mFontLineSpacingAndAscent + (cy - mTopRow) * getCellHeight());
+     }
+ 
+     public int getTopRow() {
+--- a/terminal-view/src/main/java/com/termux/view/GlyphFit.java
++++ b/terminal-view/src/main/java/com/termux/view/GlyphFit.java
+@@ -9,6 +9,6 @@
+         // Fit each side independently without moving the baseline.
+         if (glyphTop < 0) scale = Math.min(scale, aboveBaseline / -glyphTop);
+         if (glyphBottom > 0) scale = Math.min(scale, belowBaseline / glyphBottom);
+-        return scale;
++        return Math.max(0f, scale);
+     }
+ }

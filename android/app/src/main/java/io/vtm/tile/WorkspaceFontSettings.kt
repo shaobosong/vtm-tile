@@ -54,5 +54,8 @@ import kotlin.math.roundToInt
         SettingsDraftSlider(history,draft.font,{state,v->state.copy(font=v)},8f..24f,15,Modifier.testTag("font-slider"))
         SettingsSliderHeader("单元格宽度","%.2f".format(draft.cellWidth),{history.edit{it.copy(cellWidth=1f)}},Modifier.testTag("cell-width-row"),titleColor=MaterialTheme.colorScheme.primary)
         SettingsDraftSlider(history,draft.cellWidth,{v,w->v.copy(cellWidth=kotlin.math.round(w*100)/100)},.75f..1.5f,74,Modifier.testTag("cell-width-slider"))
+        SettingsSliderHeader("行高","%.2f".format(draft.lineHeight),{history.edit{it.copy(lineHeight=DEFAULT_LINE_HEIGHT)}},Modifier.testTag("line-height-row"),titleColor=MaterialTheme.colorScheme.primary)
+        SettingsDraftSlider(history,draft.lineHeight,{state,v->state.copy(lineHeight=kotlin.math.round(v*10)/10)},MIN_LINE_HEIGHT..MAX_LINE_HEIGHT,98,Modifier.testTag("line-height-slider"))
+        Text("按字号倍数设置行高，默认 1.20。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

@@ -12,6 +12,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
+import androidx.test.platform.app.InstrumentationRegistry
 
 /** Standalone settings content, with no connection or terminal session. */
 class FontSettingsUiTest {
@@ -51,7 +52,7 @@ class FontSettingsUiTest {
         compose.onAllNodesWithTag("font-slider").assertCountEquals(1)
         slider.assert(hasAnyAncestor(hasTestTag("font-settings")))
         val nodes=listOf(preview,compose.onNodeWithText("字体"),slider,
-            compose.onNodeWithText("单元格宽度"),compose.onNodeWithText("背景"))
+            compose.onNodeWithText("单元格宽度"),compose.onNodeWithText("行高"),compose.onNodeWithText("背景"))
         val positions=nodes.map{it.fetchSemanticsNode().positionInRoot.y}
         assertTrue("Preview, family, size, width and background must stay in order",positions.zipWithNext().all{(a,b)->a<b})
         resetButton("font-size-row").assert(hasAnyAncestor(hasTestTag("font-size-row")))
@@ -61,7 +62,7 @@ class FontSettingsUiTest {
         val originalHeight=preview.fetchSemanticsNode().layoutInfo.height
         slider.performScrollTo().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress){it(24f)}
         compose.onNode(hasText("24") and hasAnyAncestor(hasTestTag("font-size-row"))).assertExists()
-        assertTrue(preview.fetchSemanticsNode().layoutInfo.height>originalHeight)
+        assertEquals(originalHeight,preview.fetchSemanticsNode().layoutInfo.height)
         resetButton("font-size-row").performScrollTo().performClick()
         compose.onNode(hasText("12") and hasAnyAncestor(hasTestTag("font-size-row"))).assertExists()
         assertEquals(originalHeight,preview.fetchSemanticsNode().layoutInfo.height)
@@ -79,6 +80,62 @@ class FontSettingsUiTest {
         compose.onNode(hasText("1.00") and hasAnyAncestor(hasTestTag("cell-width-row"))).assertExists()
         compose.runOnIdle{history.undo();assertEquals(1.25f,history.current.cellWidth)}
     }
+    @Test fun lineHeightSliderPreviewsWithoutSavingAndResetCanBeUndone() {
+        val saved=WorkspaceSettingsValue()
+        val history=SettingsDraftHistory(saved)
+        compose.setContent{MaterialTheme{Column(Modifier.verticalScroll(rememberScrollState())){WorkspaceTerminalAppearanceSettings(history,{})}}}
+        val preview=compose.onNodeWithTag("terminal-preview")
+        val height=preview.fetchSemanticsNode().layoutInfo.height
+        assertLineHeight("%.2f".format(DEFAULT_LINE_HEIGHT))
+        assertTrailingReset("line-height-row")
+        compose.onNodeWithTag("line-height-slider").performScrollTo()
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress){it(1.8f)}
+        compose.runOnIdle {
+            assertEquals(1.8f,history.current.lineHeight)
+            assertEquals(DEFAULT_LINE_HEIGHT,saved.lineHeight)
+        }
+        assertLineHeight("%.2f".format(1.8f))
+        assertEquals(height,preview.fetchSemanticsNode().layoutInfo.height)
+        resetButton("line-height-row").performScrollTo().performClick()
+        compose.runOnIdle {
+            assertEquals(DEFAULT_LINE_HEIGHT,history.finish().lineHeight)
+        }
+        assertLineHeight("%.2f".format(DEFAULT_LINE_HEIGHT))
+        compose.runOnIdle{history.undo();assertEquals(1.8f,history.current.lineHeight)}
+        assertLineHeight("%.2f".format(1.8f))
+        compose.runOnIdle{history.redo();assertEquals(DEFAULT_LINE_HEIGHT,history.current.lineHeight)}
+        assertLineHeight("%.2f".format(DEFAULT_LINE_HEIGHT))
+    }
+
+    @Test fun defaultLineHeightStaysFixedAcrossFontAndSizeChanges() {
+        val instrumentation=InstrumentationRegistry.getInstrumentation()
+        val context=instrumentation.targetContext
+        val id="${java.util.UUID.randomUUID()}.font"
+        val file=WorkspaceFonts(context).file(id)!!
+        file.parentFile!!.mkdirs()
+        instrumentation.context.assets.open("style-regular.ttf").use{input->file.outputStream().use{input.copyTo(it)}}
+        try {
+            val history=SettingsDraftHistory(WorkspaceSettingsValue())
+            compose.setContent{MaterialTheme{Column(Modifier.verticalScroll(rememberScrollState())){WorkspaceFontSettings(history,{})}}}
+            for(size in listOf(8f,24f)) {
+                compose.runOnIdle{history.edit{it.copy(font=size)}}
+                assertLineHeight("%.2f".format(DEFAULT_LINE_HEIGHT))
+                compose.runOnIdle{assertEquals(DEFAULT_LINE_HEIGHT,history.finish().lineHeight)}
+            }
+            compose.runOnIdle{history.edit{it.copy(fontFile=id,fontFiles=listOf(id),fontName="Fixture")}}
+            assertLineHeight("%.2f".format(DEFAULT_LINE_HEIGHT))
+            compose.runOnIdle{assertEquals(DEFAULT_LINE_HEIGHT,history.finish().lineHeight)}
+            compose.onNodeWithTag("font-reset").performScrollTo().performClick()
+            assertLineHeight("%.2f".format(DEFAULT_LINE_HEIGHT))
+            compose.runOnIdle{assertEquals(DEFAULT_LINE_HEIGHT,history.finish().lineHeight)}
+        } finally { file.delete() }
+    }
+
+    private fun assertLineHeight(value:String) {
+        compose.onNode(hasText(value) and hasAnyAncestor(hasTestTag("line-height-row"))).assertExists()
+        compose.onNode(hasText("默认") and hasAnyAncestor(hasTestTag("line-height-row"))).assertDoesNotExist()
+    }
+
     private fun resetButton(rowTag:String)=compose.onNode(hasText("恢复默认") and hasAnyAncestor(hasTestTag(rowTag)))
     private fun assertTrailingReset(rowTag:String) {
         assertRightEdge(resetButton(rowTag),compose.onNodeWithTag(rowTag))

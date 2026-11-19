@@ -17,6 +17,26 @@ class SettingsStoreTest {
             val old=KeyLayout(rows=listOf(listOf("tab","enter")))
             isolated.getSharedPreferences("shortcuts",Context.MODE_PRIVATE).edit().putString("layout",old.encode()).commit()
             val store=WorkspaceSettingsStore(isolated)
+            assertEquals(DEFAULT_LINE_HEIGHT,store.load().lineHeight)
+            for(height in listOf(.1f,1.2f,1.8f,10f)) {
+                store.save(store.load().copy(lineHeight=height))
+                assertEquals(height,WorkspaceSettingsStore(isolated).load().lineHeight)
+            }
+            for(invalid in listOf(Float.NaN,Float.POSITIVE_INFINITY,Float.NEGATIVE_INFINITY)) {
+                store.preferences.edit().putFloat("lineHeight",invalid).commit()
+                assertEquals(DEFAULT_LINE_HEIGHT,store.load().lineHeight)
+                store.save(store.load().copy(lineHeight=invalid))
+                assertEquals(DEFAULT_LINE_HEIGHT,store.preferences.getFloat("lineHeight",0f))
+            }
+            for((invalid,expected) in listOf(-2f to .1f,11f to 10f)) {
+                store.preferences.edit().putFloat("lineHeight",invalid).commit()
+                assertEquals(expected,store.load().lineHeight)
+                store.save(store.load().copy(lineHeight=invalid))
+                assertEquals(expected,store.preferences.getFloat("lineHeight",0f))
+            }
+            store.save(store.load().copy(lineHeight=DEFAULT_LINE_HEIGHT))
+            assertEquals(DEFAULT_LINE_HEIGHT,store.load().lineHeight)
+            assertEquals(DEFAULT_LINE_HEIGHT,store.preferences.getFloat("lineHeight",0f))
             assertEquals(TrackpadSettings(),store.load().trackpad)
             val cursor=TrackpadSettings(TrackpadScrollDirection.TRADITIONAL,TrackpadCursorStyle.CUSTOM,150,"12345678-1234-1234-1234-123456789abc.png",.25f,.75f,
                 DragMarkerSettings(DragMarkerStyle.CUSTOM,175,"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.png",.1f,.9f))

@@ -107,6 +107,7 @@ internal class TerminalAppearancePreview(context:Context):View(context) {
     private var fontIds:List<String>?=null
     private var fontSize=0f
     private var cellWidth=0f
+    private var lineHeight=0f
     private var renderer:TerminalRenderer?=null
     private var emulator:TerminalEmulator?=null
     private var measuredColumns=0
@@ -128,11 +129,11 @@ internal class TerminalAppearancePreview(context:Context):View(context) {
         override fun onColorsChanged(){}
     }
     fun update(value:WorkspaceSettingsValue) {
-        if(fontIds==value.fontIds && fontSize==value.font && cellWidth==value.cellWidth)return
-        fontIds=value.fontIds.toList();fontSize=value.font;cellWidth=value.cellWidth
+        if(fontIds==value.fontIds && fontSize==value.font && cellWidth==value.cellWidth && lineHeight==value.lineHeight)return
+        fontIds=value.fontIds.toList();fontSize=value.font;cellWidth=value.cellWidth;lineHeight=value.lineHeight
         val styles=fonts.styles(value.fontIds)
         val pixels=(value.font*resources.displayMetrics.density).toInt().coerceAtLeast(1)
-        val next=TerminalRenderer(pixels,styles.faces[0],value.cellWidth).apply {
+        val next=TerminalRenderer(pixels,styles.faces[0],value.cellWidth,value.lineHeight).apply {
             setFontStyles(styles.faces,styles.bold,styles.italic);customBackground=true
         }
         renderer=next

@@ -34,8 +34,8 @@ class TerminalPreviewMeasurementTest {
                 assertTrue((wide.first*85/100 until wide.first).any{y->
                     (0 until wideWidth).any{x->android.graphics.Color.alpha(reference.getPixel(x,y))>0}})
             }finally{reference.recycle()}
-            for(size in listOf(8f,12f,24f))for(scale in listOf(.75f,1f,1.5f))for(width in listOf(narrowWidth,wideWidth)) {
-                view.update(WorkspaceSettingsValue(font=size,cellWidth=scale))
+            for(size in listOf(8f,12f,24f))for(scale in listOf(.75f,1f,1.5f))for(lineHeight in listOf(.1f,DEFAULT_LINE_HEIGHT,2f,10f))for(width in listOf(narrowWidth,wideWidth)) {
+                view.update(WorkspaceSettingsValue(font=size,cellWidth=scale,lineHeight=lineHeight))
                 val (height,rows)=measure(width)
                 assertEquals(wide.first,height);assertTrue(rows>=5)
                 view.layout(0,0,width,height)
@@ -43,7 +43,7 @@ class TerminalPreviewMeasurementTest {
                 val bitmap=android.graphics.Bitmap.createBitmap(width,height*3,android.graphics.Bitmap.Config.ARGB_8888)
                 try {
                     view.draw(android.graphics.Canvas(bitmap))
-                    assertTrue("Preview text remains visible at its selected size",
+                    if(lineHeight in 1f..2f)assertTrue("Preview text remains visible at its selected size",
                         (0 until height).any{y->(0 until width).any{x->android.graphics.Color.alpha(bitmap.getPixel(x,y))>0}})
                     assertFalse("Overflow must be clipped below the frame",
                         (height until bitmap.height).any{y->(0 until width).any{x->android.graphics.Color.alpha(bitmap.getPixel(x,y))>0}})

@@ -134,7 +134,7 @@ class SelectionSendTest {
                 val handle=handleField.get(controller) as com.termux.view.textselection.TextSelectionHandleView
                 fun check(column:Int,end:Int,text:String,row:Int=0) {
                     val x=(view.getPointX(column)+view.getPointX(column+1))/2
-                    val y=(view.getPointY(row)+view.getPointY(row+1))/2 + if(fit) 0 else 40
+                    val y=(view.getPointY(row)+view.getPointY(row+1))/2
                     controller.updatePosition(handle,x,y)
                     controller.render()
                     val selectors=IntArray(4);controller.getSelectors(selectors)
