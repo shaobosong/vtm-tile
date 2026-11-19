@@ -1,0 +1,104 @@
+--- a/terminal-view/src/main/java/com/termux/view/DragMagnifier.java
++++ b/terminal-view/src/main/java/com/termux/view/DragMagnifier.java
+@@ -26,9 +26,8 @@
+ /** Owns a non-interactive lens, with the same decoration on every supported API. */
+ abstract class DragMagnifier {
+     final void show(float x, float y) { show(x, y, x, y); }
+-    final void show(float x, float y, float fingerX, float fingerY) { show(x,y,fingerX,fingerY,x,y); }
+-    /** Sampling, window placement and the actual operation indicator have separate coordinates. */
+-    abstract void show(float x, float y, float fingerX, float fingerY, float operationX, float operationY);
++    /** The white point marks sampling; window placement follows the finger independently. */
++    abstract void show(float x, float y, float fingerX, float fingerY);
+     abstract void update();
+     abstract void dismiss();
+ 
+@@ -42,7 +41,7 @@
+         private final View view;
+         private final Magnifier magnifier;
+         private final DragMagnifierOverlay overlay;
+-        private float x, y, operationX, operationY;
++        private float x, y;
+ 
+         Platform(View view) {
+             this.view = view;
+@@ -51,8 +50,8 @@
+             magnifier = new Magnifier.Builder(view).setCornerRadius(8f * density).setOverlay(overlay).build();
+         }
+ 
+-        @Override void show(float x, float y, float fingerX, float fingerY, float operationX, float operationY) {
+-            this.x = x; this.y = y;this.operationX=operationX;this.operationY=operationY;
++        @Override void show(float x, float y, float fingerX, float fingerY) {
++            this.x = x; this.y = y;
+             magnifier.show(x, y, fingerX + magnifier.getDefaultHorizontalSourceToMagnifierOffset(),
+                 fingerY + magnifier.getDefaultVerticalSourceToMagnifierOffset());
+             updateHotspot();
+@@ -63,9 +62,9 @@
+             if (source == null) return;
+             int[] location = new int[2];
+             view.getLocationInWindow(location);
+-            // Source and touch both use window coordinates, including hosts with nonzero offsets.
+-            overlay.setHotspot((location[0] + operationX - source.x) * magnifier.getWidth() / magnifier.getSourceWidth(),
+-                (location[1] + operationY - source.y) * magnifier.getHeight() / magnifier.getSourceHeight());
++            // Source and sample both use window coordinates, including hosts with nonzero offsets.
++            overlay.setHotspot((location[0] + x - source.x) * magnifier.getWidth() / magnifier.getSourceWidth(),
++                (location[1] + y - source.y) * magnifier.getHeight() / magnifier.getSourceHeight());
+         }
+ 
+         @Override void update() { magnifier.update(); updateHotspot(); }
+@@ -81,7 +80,7 @@
+         private final Handler handler = new Handler(Looper.getMainLooper());
+         private final int width, height;
+         private final float zoom, density;
+-        private float x, y, fingerX, fingerY, operationX, operationY;
++        private float x, y, fingerX, fingerY;
+         private boolean active, inFlight, dirty;
+         private long generation;
+ 
+@@ -107,8 +106,8 @@
+             popup.setClippingEnabled(true);
+         }
+ 
+-        @Override void show(float x, float y, float fingerX, float fingerY, float operationX, float operationY) {
+-            this.x = x; this.y = y;this.operationX=operationX;this.operationY=operationY;
++        @Override void show(float x, float y, float fingerX, float fingerY) {
++            this.x = x; this.y = y;
+             this.fingerX = fingerX; this.fingerY = fingerY;
+             active = true;
+             if (popup.isShowing()) position();
+@@ -128,11 +127,10 @@
+             if (!visible.intersect(0, 0, window.getDecorView().getWidth(), window.getDecorView().getHeight())) return;
+             int sourceWidth = Math.max(1, Math.min(Math.round(width / zoom), visible.width()));
+             int sourceHeight = Math.max(1, Math.min(Math.round(height / zoom), visible.height()));
+-            float touchX = location[0] + x, touchY = location[1] + y;
+-            // Capture the operation together with this copy request, not a later in-flight move.
+-            float operationWindowX=location[0]+operationX, operationWindowY=location[1]+operationY;
+-            int left = Math.max(visible.left, Math.min(visible.right - sourceWidth, Math.round(touchX - sourceWidth / 2f)));
+-            int top = Math.max(visible.top, Math.min(visible.bottom - sourceHeight, Math.round(touchY - sourceHeight / 2f)));
++            // Capture the sample together with this copy request, not a later in-flight move.
++            float sampleX = location[0] + x, sampleY = location[1] + y;
++            int left = Math.max(visible.left, Math.min(visible.right - sourceWidth, Math.round(sampleX - sourceWidth / 2f)));
++            int top = Math.max(visible.top, Math.min(visible.bottom - sourceHeight, Math.round(sampleY - sourceHeight / 2f)));
+             Rect source = new Rect(left, top, left + sourceWidth, top + sourceHeight);
+             Bitmap copy = Bitmap.createBitmap(sourceWidth, sourceHeight, Bitmap.Config.ARGB_8888);
+             long token = generation;
+@@ -145,7 +143,7 @@
+                         float dx = (width - sourceWidth * zoom) / 2f;
+                         float dy = (height - sourceHeight * zoom) / 2f;
+                         content.setFrame(copy, new RectF(dx, dy, dx + sourceWidth * zoom, dy + sourceHeight * zoom),
+-                            dx + (operationWindowX - source.left) * zoom, dy + (operationWindowY - source.top) * zoom);
++                            dx + (sampleX - source.left) * zoom, dy + (sampleY - source.top) * zoom);
+                         position();
+                     } else copy.recycle();
+                     if (dirty) update();
+--- a/terminal-view/src/main/java/com/termux/view/TerminalView.java
++++ b/terminal-view/src/main/java/com/termux/view/TerminalView.java
+@@ -121,8 +121,7 @@
+         if (mDragMagnifier == null) mDragMagnifier = DragMagnifier.create(this);
+         mDragMagnifier.show(clampGestureX(mDragState.getMagnifierX()), clampGestureY(mDragState.getMagnifierY()),
+             Math.max(0f, Math.min(getWidth() - 1f, mDragTouchX)),
+-            Math.max(0f, Math.min(getHeight() - 1f, mDragTouchY)),
+-            clampGestureX(mDragState.getTargetX()), clampGestureY(mDragState.getTargetY()));
++            Math.max(0f, Math.min(getHeight() - 1f, mDragTouchY)));
+     }
+ 
+     private void dismissDragMagnifier() {

@@ -132,6 +132,24 @@ mask samples, including natural glyph sizes, font styles, fixed frame height and
 shared draft background image decoding. Unicode mask targets are derived after
 wrapping rather than tied to a fixed grid.
 
+`0016-continuous-magnifier-sampling.patch` separates continuous lens sampling
+from the held mouse operation. An aligned repeated press samples the first-cell
+center plus the current finger displacement immediately, while operation output
+retains its original touch-slop filtering. The platform lens projects its white
+point using the operation coordinate and the actual source rectangle. Android 9
+captures the operation and sampling rectangle together for each PixelCopy request,
+retaining single-flight copies, dirty follow-ups and generation-based cancellation.
+Window placement continues to follow the finger. No gesture setting, click-chain
+classification or wire event changes are introduced.
+
+`0017-magnifier-sampling-indicator.patch` makes the white point follow the
+continuous sample instead of the touch-slop-filtered mouse operation. Both lenses
+project the sampling point through the actual source rectangle, retaining correct
+edge offsets. Android 9 captures the sample with each PixelCopy request so the
+indicator and pixels belong to the same frame. The internal lens interface needs
+only sampling and finger coordinates again; gesture state and mouse output remain
+unchanged.
+
 To change a dependency, edit a disposable exported tree, generate a unified Git
 patch against the pinned commit (including added files), and add it to `series`.
 Keep patch files in LF format. Never commit changes inside a submodule as a

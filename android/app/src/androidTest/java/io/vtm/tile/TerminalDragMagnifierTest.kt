@@ -419,6 +419,159 @@ class TerminalDragMagnifierTest {
         }
     }
 
+    private fun lensFloat(lens:Any,name:String)=lens.javaClass.getDeclaredField(name).apply{isAccessible=true}.getFloat(lens)
+    private fun lensField(lens:Any,name:String):Any?=lens.javaClass.getDeclaredField(name).apply{isAccessible=true}.get(lens)
+
+    private fun assertNativeHotspot(lens:Any,sampleX:Float,sampleY:Float) {
+        if(android.os.Build.VERSION.SDK_INT<29)return
+        val platform=lensField(lens,"magnifier") as Magnifier
+        val source=platform.sourcePosition!!
+        val overlay=lensField(lens,"overlay")!!
+        val location=IntArray(2);view.getLocationInWindow(location)
+        fun hotspot(name:String)=overlay.javaClass.getDeclaredField(name).apply{isAccessible=true}.getFloat(overlay)
+        assertEquals((location[0]+sampleX-source.x)*platform.width/platform.sourceWidth,hotspot("hotspotX"),.01f)
+        assertEquals((location[1]+sampleY-source.y)*platform.height/platform.sourceHeight,hotspot("hotspotY"),.01f)
+    }
+
+    private fun awaitLegacySettled(lens:Any) {
+        val deadline=SystemClock.uptimeMillis()+5000
+        var settled=false
+        while(SystemClock.uptimeMillis()<deadline && !settled) {
+            scenario.onActivity {
+                val content=lensField(lens,"content")!!
+                val frame=content.javaClass.getDeclaredField("frame").apply{isAccessible=true}.get(content)
+                val inFlight=lensField(lens,"inFlight") as Boolean
+                val dirty=lensField(lens,"dirty") as Boolean
+                settled=frame!=null && !inFlight && !dirty
+            }
+            if(!settled)SystemClock.sleep(20)
+        }
+        assertTrue("Legacy lens did not finish the latest queued copy",settled)
+    }
+
+    private fun assertLegacyCenteredHotspot(lens:Any) {
+        val content=lensField(lens,"content")!!
+        val overlay=content.javaClass.getDeclaredField("overlay").apply{isAccessible=true}.get(content)
+        val destination=content.javaClass.getDeclaredField("destination").apply{isAccessible=true}.get(content) as android.graphics.RectF
+        fun hotspot(name:String)=overlay.javaClass.getDeclaredField(name).apply{isAccessible=true}.getFloat(overlay)
+        // A centered crop rounds its source origin to the nearest pixel.
+        val tolerance=lensFloat(lens,"zoom")*.51f+.01f
+        assertEquals(destination.centerX(),hotspot("hotspotX"),tolerance)
+        assertEquals(destination.centerY(),hotspot("hotspotY"),tolerance)
+    }
+
+    private fun assertLegacyOriginHotspot(lens:Any,sampleX:Float,sampleY:Float) {
+        val content=lensField(lens,"content")!!
+        val overlay=content.javaClass.getDeclaredField("overlay").apply{isAccessible=true}.get(content)
+        val destination=content.javaClass.getDeclaredField("destination").apply{isAccessible=true}.get(content) as android.graphics.RectF
+        val location=IntArray(2);view.getLocationInWindow(location)
+        val visible=android.graphics.Rect();assertTrue(view.getLocalVisibleRect(visible))
+        val sourceLeft=maxOf(0,location[0]+visible.left)
+        val sourceTop=maxOf(0,location[1]+visible.top)
+        val zoom=lensFloat(lens,"zoom")
+        fun hotspot(name:String)=overlay.javaClass.getDeclaredField(name).apply{isAccessible=true}.getFloat(overlay)
+        assertEquals(destination.left+(location[0]+sampleX-sourceLeft)*zoom,hotspot("hotspotX"),.01f)
+        assertEquals(destination.top+(location[1]+sampleY-sourceTop)*zoom,hotspot("hotspotY"),.01f)
+        assertTrue("Edge sampling must not force the white point to the lens center",
+            hotspot("hotspotX")<destination.centerX() && hotspot("hotspotY")<destination.centerY())
+    }
+
+    @Test fun subSlopWhitePointFollowsSamplingInBothLensesWhileMouseOperationStaysHeld() {
+        for(legacy in listOf(false,true)) {
+            if(!legacy && android.os.Build.VERSION.SDK_INT<29)continue
+            lateinit var lens:Any
+            var ax=0f;var ay=0f;var bx=0f;var by=0f;var step=0f;var down=0L
+            scenario.onActivity {
+                view.cancelGestureDrag();events.clear();view.setTerminalMultiTapExpansionDp(3)
+                ax=(view.getPointX(2)+view.getPointX(3))/2f
+                ay=(view.getPointY(1)+view.getPointY(2))/2f
+                bx=view.getPointX(3)+1f;by=view.getPointY(2)+1f
+                val base=SystemClock.uptimeMillis();down=base+50
+                touch(MotionEvent.ACTION_DOWN,base,x=ax,y=ay)
+                touch(MotionEvent.ACTION_UP,base,base+10,x=ax,y=ay)
+                touch(MotionEvent.ACTION_DOWN,down,x=bx,y=by)
+                if(legacy)useLegacyLens()
+                touch(MotionEvent.ACTION_MOVE,down,down+10,x=bx,y=by)
+                lens=magnifier()!!
+                step=ViewConfiguration.get(view.context).scaledTouchSlop*.25f
+            }
+            if(legacy)awaitLegacySettled(lens)
+            // Consecutive reversals also exercise queued PixelCopy follow-ups.
+            for((index,direction) in listOf(1f,-1f,0f).withIndex()) {
+                scenario.onActivity {
+                    touch(MotionEvent.ACTION_MOVE,down,down+20+index*2,x=bx+step*direction,y=by-step*direction)
+                    touch(MotionEvent.ACTION_MOVE,down,down+21+index*2,x=bx+step*direction*.5f,y=by-step*direction*.5f)
+                    val sampleX=ax+step*direction*.5f;val sampleY=ay-step*direction*.5f
+                    assertEquals(sampleX,lensFloat(lens,"x"),.01f);assertEquals(sampleY,lensFloat(lens,"y"),.01f)
+                    assertEquals(ax,dragState().targetX,.01f);assertEquals(ay,dragState().targetY,.01f)
+                    assertEquals(listOf("0:2,1:true","0:2,1:false","0:2,1:true"),events)
+                    if(!legacy)assertNativeHotspot(lens,sampleX,sampleY)
+                    else {
+                        assertEquals(bx+step*direction*.5f,lensFloat(lens,"fingerX"),.01f)
+                        assertEquals(by-step*direction*.5f,lensFloat(lens,"fingerY"),.01f)
+                    }
+                }
+                if(legacy) {
+                    awaitLegacySettled(lens)
+                    scenario.onActivity {assertLegacyCenteredHotspot(lens)}
+                }
+            }
+            scenario.onActivity {
+                val distance=ViewConfiguration.get(view.context).scaledTouchSlop*1.5f
+                touch(MotionEvent.ACTION_MOVE,down,down+30,x=bx+distance,y=by)
+                assertEquals(ax+distance,lensFloat(lens,"x"),.01f)
+                assertEquals(ax+distance,dragState().targetX,.01f)
+                assertEquals(4,events.size);assertTrue(events.last().startsWith("32:"))
+                if(!legacy)assertNativeHotspot(lens,ax+distance,ay)
+            }
+            if(legacy) {
+                awaitLegacySettled(lens)
+                scenario.onActivity {assertLegacyCenteredHotspot(lens)}
+            }
+            scenario.onActivity {
+                val distance=ViewConfiguration.get(view.context).scaledTouchSlop*1.5f
+                touch(MotionEvent.ACTION_UP,down,down+40,x=bx+distance,y=by)
+                assertNull(magnifier())
+                (field("mRefreshDragMagnifier") as Runnable).run();assertNull(magnifier())
+            }
+        }
+    }
+
+    @Test fun subSlopWhitePointMarksTheClampedSampleAtTheViewportEdge() {
+        for(legacy in listOf(false,true)) {
+            if(!legacy && android.os.Build.VERSION.SDK_INT<29)continue
+            lateinit var lens:Any
+            var sampleX=0f;var sampleY=0f;var touchX=0f;var touchY=0f;var down=0L
+            scenario.onActivity {
+                view.cancelGestureDrag();events.clear();view.setTerminalFit(false);view.setTextSize(8)
+                val ax=(view.getPointX(0)+view.getPointX(1))/2f
+                val ay=(view.getPointY(0)+view.getPointY(1))/2f
+                val base=SystemClock.uptimeMillis();down=base+50
+                touch(MotionEvent.ACTION_DOWN,base,x=ax,y=ay);touch(MotionEvent.ACTION_UP,base,base+10,x=ax,y=ay)
+                touch(MotionEvent.ACTION_DOWN,down,x=ax,y=ay)
+                val operationX=dragState().targetX;val operationY=dragState().targetY
+                if(legacy)useLegacyLens()
+                val delta=ViewConfiguration.get(view.context).scaledTouchSlop*.5f
+                touchX=ax-delta;touchY=ay-delta
+                touch(MotionEvent.ACTION_MOVE,down,down+10,x=touchX,y=touchY)
+                lens=magnifier()!!
+                sampleX=(operationX-delta).coerceAtLeast(0f);sampleY=(operationY-delta).coerceAtLeast(0f)
+                assertEquals(sampleX,lensFloat(lens,"x"),.01f);assertEquals(sampleY,lensFloat(lens,"y"),.01f)
+                assertEquals(operationX,dragState().targetX,.01f);assertEquals(operationY,dragState().targetY,.01f)
+                assertEquals(3,events.size)
+                if(!legacy)assertNativeHotspot(lens,sampleX,sampleY)
+            }
+            if(legacy) {
+                awaitLegacySettled(lens)
+                scenario.onActivity {assertLegacyOriginHotspot(lens,sampleX,sampleY)}
+            }
+            scenario.onActivity {
+                touch(MotionEvent.ACTION_UP,down,down+20,x=touchX,y=touchY)
+                assertEquals("0:0,0:false",events.last());assertNull(magnifier())
+            }
+        }
+    }
+
     @Test fun alignedDragMovesFromAnchorAndBothLensesSampleTheEffectivePoint() {
         scenario.onActivity {
             for(legacy in listOf(false,true)) {
