@@ -170,6 +170,7 @@ private data class DropTarget(val row:String,val key:String?,val bounds:Rect)
                             WorkspaceTrackpadSettings(history,onLoading={cursorLoading=it})
                             if(draft.terminalInputMode==TerminalInputMode.DIRECT) {
                                 Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("长按与连击拖动",style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.primary);Text("开启后直接拖动 vtm，拖动时显示放大镜；关闭时长按选区，可在菜单中发送。普通滑动仍滚屏",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)};Switch(draft.terminalGestureDrag,{history.edit{state->state.copy(terminalGestureDrag=it)}},modifier=Modifier.testTag("terminal-gesture-drag-switch"))}
+                                if(!draft.terminalGestureDrag) WorkspaceSelectionBoundarySettings(history)
                             }
                             HorizontalDivider()
                             WorkspaceKeepAliveSettings(history)

@@ -13,6 +13,35 @@ import org.junit.Test
 /** Draft editing and touch tests only. No terminal session or native process is created. */
 class SettingsEditorTest {
     @get:Rule val compose=createComposeRule()
+    @Test fun selectionBoundariesAreConditionalPersistentDraftsAndAlwaysKeepSpace() {
+        var saved=WorkspaceSettingsValue()
+        var open by mutableStateOf(true)
+        compose.setContent{MaterialTheme{if(open)WorkspaceSettings(saved,{saved=it},{open=false})}}
+        fun check(value:String) {
+            compose.onNodeWithTag("selection-boundary-input").assert(SemanticsMatcher.expectValue(
+                androidx.compose.ui.semantics.SemanticsProperties.EditableText,androidx.compose.ui.text.AnnotatedString(value)))
+        }
+        compose.onNodeWithTag("selection-boundary-input").performScrollTo().performTextReplacement("/:")
+        compose.onNodeWithText("空格（始终启用）").assertExists()
+        compose.runOnIdle{assertEquals("",saved.terminalSelectionExtraDelimiters)}
+        compose.onNodeWithContentDescription("撤销").performClick();check("")
+        compose.onNodeWithContentDescription("重做").performClick();check("/:")
+        compose.onNodeWithTag("selection-boundary-reset").performScrollTo().performClick();check("")
+        compose.onNodeWithContentDescription("撤销").performClick();check("/:")
+        compose.onNodeWithTag("terminal-gesture-drag-switch").performScrollTo().performClick()
+        compose.onNodeWithTag("selection-boundary-input").assertDoesNotExist()
+        compose.onNodeWithTag("terminal-gesture-drag-switch").performClick()
+        compose.onNodeWithTag("selection-boundary-input").performScrollTo();check("/:")
+        compose.onNodeWithTag("input-mode-trackpad").performScrollTo().performClick()
+        compose.onNodeWithTag("selection-boundary-input").assertDoesNotExist()
+        compose.onNodeWithTag("input-mode-direct").performClick()
+        compose.onNodeWithText("保存").performClick()
+        compose.runOnIdle{assertEquals("/:",saved.terminalSelectionExtraDelimiters);open=true}
+        compose.onNodeWithTag("selection-boundary-input").performScrollTo();check("/:")
+        compose.onNodeWithTag("selection-boundary-input").performTextReplacement("#")
+        compose.onNodeWithText("取消").performClick()
+        compose.runOnIdle{assertEquals("/:",saved.terminalSelectionExtraDelimiters)}
+    }
     @Test fun trackpadModeIsAnUndoableDraftAndDisablesOnlyDirectTouchDrag() {
         var saved=WorkspaceSettingsValue(terminalGestureDrag=true)
         var open by mutableStateOf(true)

@@ -17,6 +17,11 @@ class SettingsStoreTest {
             val old=KeyLayout(rows=listOf(listOf("tab","enter")))
             isolated.getSharedPreferences("shortcuts",Context.MODE_PRIVATE).edit().putString("layout",old.encode()).commit()
             val store=WorkspaceSettingsStore(isolated)
+            assertEquals("",store.load().terminalSelectionExtraDelimiters)
+            store.save(store.load().copy(terminalSelectionExtraDelimiters="/:😀\u3000"))
+            assertEquals("/:😀\u3000",WorkspaceSettingsStore(isolated).load().terminalSelectionExtraDelimiters)
+            store.preferences.edit().remove("terminalSelectionExtraDelimiters").commit()
+            assertEquals("",store.load().terminalSelectionExtraDelimiters)
             assertEquals(DEFAULT_LINE_HEIGHT,store.load().lineHeight)
             for(height in listOf(.1f,1.2f,1.8f,10f)) {
                 store.save(store.load().copy(lineHeight=height))

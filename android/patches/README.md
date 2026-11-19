@@ -74,6 +74,14 @@ Cell-based repeated-press recognition accepts 0–5 cells independently in each 
 the legacy pixel-based GestureDragState entry point remains available. Geometry
 and tolerance changes clear the gesture chain.
 
+`0009-selection-word-boundaries.patch` adds literal Unicode boundaries for local
+long-press selection. ASCII space is always a boundary; additional characters
+apply while gesture drag is disabled. Touched delimiters select only their own
+glyph, with DirectVT fragment spans and ANSI wide/combining spans kept intact.
+Initial expansion stays on one row. Handle movement, text extraction and remote
+selection drag use their existing paths. The pure Java boundary helper supports
+process-free JVM coverage.
+
 To change a dependency, edit a disposable exported tree, generate a unified Git
 patch against the pinned commit (including added files), and add it to `series`.
 Keep patch files in LF format. Never commit changes inside a submodule as a

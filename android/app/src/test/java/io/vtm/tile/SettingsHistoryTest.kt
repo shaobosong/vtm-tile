@@ -7,6 +7,20 @@ import kotlinx.coroutines.test.*
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SettingsHistoryTest {
+    @Test fun selectionBoundariesSurviveDraftHistoryModeChangesAndReset() {
+        val saved=WorkspaceSettingsValue(terminalSelectionExtraDelimiters="/:")
+        val history=SettingsDraftHistory(saved)
+        history.edit{it.copy(terminalSelectionExtraDelimiters="😀.")}
+        assertEquals("/:",saved.terminalSelectionExtraDelimiters)
+        history.undo();assertEquals("/:",history.current.terminalSelectionExtraDelimiters)
+        history.redo();assertEquals("😀.",history.current.value.terminalSelectionExtraDelimiters)
+        history.edit{it.copy(terminalGestureDrag=true,terminalInputMode=TerminalInputMode.TRACKPAD)}
+        assertEquals("😀.",history.finish().terminalSelectionExtraDelimiters)
+        history.edit{it.copy(terminalSelectionExtraDelimiters="")}
+        assertEquals("",history.finish().terminalSelectionExtraDelimiters)
+        history.undo();assertEquals("😀.",history.finish().terminalSelectionExtraDelimiters)
+        assertEquals("",WorkspaceSettingsValue().terminalSelectionExtraDelimiters)
+    }
     @Test fun batchAdditionsKeepSelectionOrderAndUndoAsOneStep() {
         val saved=WorkspaceSettingsValue(layout=KeyLayout(rows=listOf(listOf("esc","ctrl"))))
         val history=SettingsDraftHistory(saved)
