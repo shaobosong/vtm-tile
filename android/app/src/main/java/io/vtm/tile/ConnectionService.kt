@@ -7,11 +7,12 @@ import android.os.Handler
 import android.os.Looper
 
 /** Display metadata captured from the profile used to start this connection. */
-data class Profile(val name:String,val host:String,val port:Int,val user:String,val remotePin:String="",val jumpHost:SshJumpHost?=null) {
+data class Profile(val name:String,val host:String,val port:Int,val user:String,val remotePin:String="",val jumpHost:SshJumpHost?=null,val remoteVtmPath:String="") {
     companion object {
-        fun from(profile:LocalProfile)=Profile(profile.name,profile.host,profile.port,profile.user,profile.remotePin,profile.jumpHost.takeIf{profile.jumpEnabled})
+        fun from(profile:LocalProfile)=Profile(profile.name,profile.host,profile.port,profile.user,profile.remotePin,profile.jumpHost.takeIf{profile.jumpEnabled},profile.remoteVtmPath)
     }
     fun pinLabel()=remotePin.ifBlank { "默认会话（未指定 pin）" }
+    fun vtmPathLabel()=remoteVtmPath.ifBlank { "默认（vtm-tile）" }
 }
 object Workspace {
     var local by mutableStateOf(false)

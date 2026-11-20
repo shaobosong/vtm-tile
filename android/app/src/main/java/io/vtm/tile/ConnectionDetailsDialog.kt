@@ -18,6 +18,7 @@ internal fun ConnectionDetailsDialog(profile:Profile,onDismiss:()->Unit) {
                 Text(profile.name,style=MaterialTheme.typography.titleMedium)
                 Text("服务器：${profile.host}\n端口：${profile.port}\n用户：${profile.user}")
                 profile.jumpHost?.let { Text("跳板机：${it.user}@${it.host}:${it.port}\n连接路径：跳板机 → 目标服务器") }
+                Text("远端 VTM 路径：${profile.vtmPathLabel()}",softWrap=true)
                 Text("远端会话 pin：${profile.pinLabel()}",softWrap=true)
             }
         }
