@@ -8,6 +8,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -108,6 +110,7 @@ import androidx.compose.ui.window.DialogProperties
     }
     DisposableEffect(Unit){onDispose{imported?.fill(0);jumpImported?.fill(0)}}
     val errors=if(attempted)draft.connectionErrors() else emptyMap()
+    val remotePathRequester=remember{BringIntoViewRequester()}
     Dialog(onDismissRequest={closeEditor()},properties=DialogProperties(usePlatformDefaultWidth=false)) {
         Surface(Modifier.fillMaxSize().systemBarsPadding().imePadding(),color=MaterialTheme.colorScheme.surface) {
             Box(Modifier.fillMaxSize(),contentAlignment=Alignment.TopCenter) {
@@ -160,10 +163,24 @@ import androidx.compose.ui.window.DialogProperties
                             }
                         }
                     }
-                    TextButton(onClick={advanced=!advanced}){Text(if(advanced)"收起高级选项" else "高级选项")}
-                    if(advanced)ProfileSection("远端会话","留空连接默认会话；也可指定已知的会话标识。") {
-                        OutlinedTextField(draft.remotePin,{draft=draft.copy(remotePin=it)},label={Text("远端会话 pin（可选）")},supportingText={Text("留空连接远端默认会话")},isError="remotePin" in errors,modifier=Modifier.fillMaxWidth(),singleLine=true)
-                        ProfileError(errors["remotePin"])
+                    TextButton(onClick={advanced=!advanced},modifier=Modifier.testTag("local-profile-advanced")){Text(if(advanced)"收起高级选项" else "高级选项")}
+                    if(advanced) {
+                        ProfileSection("远端程序","适用于 Linux、macOS 和 Termux 的可执行文件路径。") {
+                            Column(Modifier.fillMaxWidth().bringIntoViewRequester(remotePathRequester)) {
+                                OutlinedTextField(draft.remoteVtmPath,{draft=draft.copy(remoteVtmPath=it)},
+                                    label={Text("远端 VTM 路径（可选）")},placeholder={Text("/usr/local/bin/vtm-tile")},
+                                    supportingText={Text("留空使用 vtm-tile；填写可执行文件的完整路径，不要附加参数")},
+                                    isError="remoteVtmPath" in errors,modifier=Modifier.fillMaxWidth().testTag("local-profile-remote-vtm-path"),singleLine=true)
+                                ProfileError(errors["remoteVtmPath"])
+                            }
+                            LaunchedEffect(errors["remoteVtmPath"]) {
+                                if("remoteVtmPath" in errors) {withFrameNanos{};remotePathRequester.bringIntoView()}
+                            }
+                        }
+                        ProfileSection("远端会话","留空连接默认会话；也可指定已知的会话标识。") {
+                            OutlinedTextField(draft.remotePin,{draft=draft.copy(remotePin=it)},label={Text("远端会话 pin（可选）")},supportingText={Text("留空连接远端默认会话")},isError="remotePin" in errors,modifier=Modifier.fillMaxWidth(),singleLine=true)
+                            ProfileError(errors["remotePin"])
+                        }
                     }
                     Spacer(Modifier.height(8.dp))
                 }
@@ -173,7 +190,7 @@ import androidx.compose.ui.window.DialogProperties
                 Row(Modifier.fillMaxWidth().padding(16.dp),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
                     Button(onClick={
                         attempted=true
-                        if("remotePin" in draft.connectionErrors())advanced=true
+                        if(draft.connectionErrors().keys.any{it=="remotePin" || it=="remoteVtmPath"})advanced=true
                         if(draft.connectionErrors().isEmpty()) {
                             failure=runCatching {
                                 if(draft.keyAuth)require(imported!=null || (!remove && store?.keyFile(draft)?.isFile==true)){"请先导入私钥"}

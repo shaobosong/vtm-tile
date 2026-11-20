@@ -1,6 +1,7 @@
 package io.vtm.tile
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -49,13 +50,69 @@ class LocalProfileUiTest {
     }
     @Test fun cancelDoesNotSaveDraft() {
         var saved:LocalProfile?=null;var dismissed=false
-        compose.setContent {MaterialTheme{LocalProfileEditor(LocalProfile.default().copy(host="example.test",user="test"),{dismissed=true},{saved=it;null})}}
+        compose.setContent {MaterialTheme{LocalProfileEditor(LocalProfile.default().copy(host="example.test",user="test",remoteVtmPath="/opt/saved/vtm-tile"),{dismissed=true},{saved=it;null})}}
         compose.onNodeWithText("返回").assertDoesNotExist()
         compose.onNodeWithTag("local-profile-name").performTextReplacement("新名称")
+        compose.onNodeWithTag("local-profile-advanced").performScrollTo().performClick()
+        compose.onNodeWithTag("local-profile-remote-vtm-path").performScrollTo().performTextReplacement("/opt/unsaved/vtm-tile")
         compose.onNodeWithText("取消").performClick()
         compose.onNodeWithText("放弃修改").performClick()
         compose.runOnIdle{assertTrue(dismissed);assertNull(saved)}
     }
+    @Test fun remoteExecutablePathSavesReopensAndClearsBackToTheDefault() {
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val root=File(context.cacheDir,"profile-path-"+UUID.randomUUID())
+        try {
+            val store=LocalProfileStore(root)
+            var initial by mutableStateOf(LocalProfile(host="target.test",user="target",remotePin="codex-test-ui-only"))
+            var open by mutableStateOf(true)
+            store.save(initial)
+            compose.setContent {MaterialTheme{
+                if(open)LocalProfileEditor(initial,{open=false},{store.save(it);open=false;null},store=store)
+            }}
+            compose.onNodeWithTag("local-profile-remote-vtm-path").assertDoesNotExist()
+            compose.onNodeWithTag("local-profile-advanced").performScrollTo().performClick()
+            val executable="/opt/中文 VTM/O'Reilly/vtm-tile"
+            compose.onNodeWithTag("local-profile-remote-vtm-path").performScrollTo().performTextReplacement(executable)
+            compose.onNodeWithTag("local-profile-advanced").performScrollTo().performClick()
+            compose.onNodeWithTag("local-profile-remote-vtm-path").assertDoesNotExist()
+            compose.onNodeWithTag("local-profile-advanced").performClick()
+            compose.onNodeWithTag("local-profile-remote-vtm-path").performScrollTo().assertTextContains(executable)
+            compose.onNodeWithTag("local-profile-save").performClick()
+            compose.onNodeWithTag("local-profile-save").assertDoesNotExist()
+            compose.runOnIdle {
+                assertEquals(executable,store.load().selected.remoteVtmPath)
+                assertEquals("codex-test-ui-only",store.load().selected.remotePin)
+                initial=store.load().selected;open=true
+            }
+            compose.onNodeWithTag("local-profile-advanced").performScrollTo().performClick()
+            compose.onNodeWithTag("local-profile-remote-vtm-path").performScrollTo().assertTextContains(executable)
+            compose.onNodeWithTag("local-profile-remote-vtm-path").performTextReplacement("")
+            compose.onNodeWithTag("local-profile-save").performClick()
+            compose.runOnIdle {
+                assertEquals("",store.load().selected.remoteVtmPath)
+                assertEquals("vtm-tile -p codex-test-ui-only",SshLaunch.remoteCommand(store.load().selected))
+            }
+        } finally {
+            File(root,"profiles.json").delete();File(root,"profiles.tmp").delete();root.delete()
+        }
+    }
+    @Test fun invalidRemoteExecutablePathAutomaticallyRevealsItsErrorAndCanBeCorrected() {
+        var saved:LocalProfile?=null
+        compose.setContent {MaterialTheme{LocalProfileEditor(
+            LocalProfile(host="target.test",user="target",remoteVtmPath="~/bin/vtm-tile"),{},{saved=it;null})}}
+        compose.onNodeWithTag("local-profile-remote-vtm-path").assertDoesNotExist()
+        compose.onNodeWithTag("local-profile-save").performClick()
+        compose.runOnIdle{assertNull(saved)}
+        compose.onNodeWithTag("local-profile-remote-vtm-path").assertIsDisplayed()
+        compose.onNodeWithText("请填写可执行文件的绝对路径，或留空").assertIsDisplayed()
+        compose.onNodeWithTag("local-profile-remote-vtm-path").performTextReplacement("/usr/local/bin/vtm-tile")
+        compose.onNodeWithText("请填写可执行文件的绝对路径，或留空").assertDoesNotExist()
+        compose.onNodeWithTag("local-profile-advanced").performScrollTo().performClick()
+        compose.onNodeWithTag("local-profile-save").performClick()
+        compose.runOnIdle{assertEquals("/usr/local/bin/vtm-tile",saved?.remoteVtmPath)}
+    }
+
     @Test fun rejectsEmptyNameAndSavesCorrectedDraft() {
         var saved:LocalProfile?=null
         compose.setContent {MaterialTheme{LocalProfileEditor(LocalProfile.default().copy(host="example.test",user="test"),{},{saved=it;null})}}

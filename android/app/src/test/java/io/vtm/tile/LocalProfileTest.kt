@@ -20,8 +20,21 @@ class LocalProfileTest {
         store.select("default")
         assertEquals("default",store.load().selectedId)
     }
+    @Test fun legacyProfilesDefaultToTheOriginalExecutableWithoutLosingOtherFields() {
+        val store=store()
+        val p=LocalProfile(host="target.test",user="target",remotePin="codex-test-memory-only",
+            jumpEnabled=true,jumpHost=SshJumpHost("jump.test","jump",2222),remoteVtmPath="/opt/vtm-tile")
+        store.save(p)
+        val file=File(temp.root,"profiles/profiles.json")
+        val json=org.json.JSONObject(file.readText())
+        val entries=json.getJSONArray("items")
+        for(index in 0 until entries.length())entries.getJSONObject(index).remove("remoteVtmPath")
+        file.writeText(json.toString())
+        assertEquals(p.copy(remoteVtmPath=""),store.load().selected)
+        assertEquals("vtm-tile -p codex-test-memory-only",SshLaunch.remoteCommand(store.load().selected))
+    }
     @Test fun persistsAllFieldsAndLastSelectionAcrossReopen() {
-        val p=LocalProfile(name="中文配置",directory="project folder",environment=listOf(LocalEnv("PATH","/a b:/system/bin")),script="vtm.desktop.Run()",config="<config/>")
+        val p=LocalProfile(name="中文配置",directory="project folder",environment=listOf(LocalEnv("PATH","/a b:/system/bin")),script="vtm.desktop.Run()",config="<config/>",remoteVtmPath="/opt/中文 VTM/vtm-tile")
         store().save(p)
         assertEquals(p,store().load().selected)
         store().select("default")
@@ -29,13 +42,13 @@ class LocalProfileTest {
         assertEquals(p,store().load().items.last())
     }
     @Test fun copyAndCancelledDraftDoNotModifySavedOriginal() {
-        val original=LocalProfile(name="工作",environment=listOf(LocalEnv("HELLO","world")))
+        val original=LocalProfile(name="工作",environment=listOf(LocalEnv("HELLO","world")),remoteVtmPath="/opt/VTM tools/vtm-tile")
         val store=store();store.save(original)
         val draft=original.copy(name="未保存",environment=listOf(LocalEnv("HELLO","changed")))
         assertNotEquals(original,draft)
         assertEquals(original,store.load().selected)
         val copy=original.duplicate();store.save(copy.copy(name="复制后改名"))
-        assertNotEquals(original.id,copy.id)
+        assertNotEquals(original.id,copy.id);assertEquals(original.remoteVtmPath,copy.remoteVtmPath)
         assertEquals(original,store.load().items.first{it.id==original.id})
         assertEquals("复制后改名",store.load().selected.name)
     }

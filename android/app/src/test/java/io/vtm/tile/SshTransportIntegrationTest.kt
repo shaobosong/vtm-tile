@@ -20,7 +20,13 @@ import java.util.concurrent.atomic.AtomicReference
 class SshTransportIntegrationTest {
     @get:Rule val temp = TemporaryFolder()
 
-    @Test fun passwordExecPreservesBinaryStreamsAndReportsRemoteExit() {
+    @Test fun passwordExecPreservesBinaryStreamsAndReportsRemoteExit() =
+        execRoundTrip("", "vtm-tile -p codex-test-memory-only")
+
+    @Test fun customExecutablePathPreservesBinaryStreamsAndRemoteExitDiagnostics() =
+        execRoundTrip("/opt/VTM tools/O'Reilly/vtm-tile", "'/opt/VTM tools/O'\\''Reilly/vtm-tile' -p codex-test-memory-only")
+
+    private fun execRoundTrip(remoteVtmPath:String,expectedCommand:String) {
         val payload = ByteArray(256) { it.toByte() }
         val result = AtomicReference<String>()
         val failure = AtomicReference<Throwable>()
@@ -67,7 +73,7 @@ class SshTransportIntegrationTest {
         }
         server.start()
         val connection = SshConnection(
-            LocalProfile(host = "127.0.0.1", port = server.port, user = "fixture", remotePin = "codex-test-memory-only"),
+            LocalProfile(host = "127.0.0.1", port = server.port, user = "fixture", remotePin = "codex-test-memory-only", remoteVtmPath = remoteVtmPath),
             temp.newFolder("ssh"), null, {},
             authenticate = { listOf("fixture-password") },
             trust = { true },
@@ -86,7 +92,7 @@ class SshTransportIntegrationTest {
             connection.start()
             assertTrue("SSH fixture timed out", complete.await(25, TimeUnit.SECONDS))
             failure.get()?.let { throw AssertionError("SSH fixture failed", it) }
-            assertEquals("vtm-tile -p codex-test-memory-only", commandSeen.get())
+            assertEquals(expectedCommand, commandSeen.get())
             assertTrue(result.get(), result.get().contains("7"))
             assertTrue(result.get(), result.get().contains("fixture diagnostic"))
         } finally {

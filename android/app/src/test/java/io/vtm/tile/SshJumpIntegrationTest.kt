@@ -108,10 +108,10 @@ class SshJumpIntegrationTest {
             }
             target.start();jump.start()
         }
-        fun start(targetPort:Int=target.port) {
+        fun start(targetPort:Int=target.port,remoteVtmPath:String="") {
             opened=CountDownLatch(1);done=CountDownLatch(1);completions.set(0);result.set(null)
             val profile=LocalProfile(host="localhost",user="TARGET",port=targetPort,keyAuth=keyAuth,
-                remotePin="codex-test-memory-only",jumpEnabled=true,jumpHost=SshJumpHost("127.0.0.1","JUMP",jump.port,jumpKeyAuth))
+                remotePin="codex-test-memory-only",jumpEnabled=true,jumpHost=SshJumpHost("127.0.0.1","JUMP",jump.port,jumpKeyAuth),remoteVtmPath=remoteVtmPath)
             connection=SshConnection(profile,home,keys[SshEndpointRole.TARGET],{},
                 authenticate={request->
                     prompts.add(request)
@@ -171,6 +171,15 @@ class SshJumpIntegrationTest {
                 try {socket.connect(InetSocketAddress("127.0.0.1",listener),500);fail("forward listener leaked")}
                 catch(_:java.io.IOException){}
             }
+        }
+    }
+
+    @Test fun customExecutablePathRunsOnlyOnTheTargetThroughTheJumpHost() {
+        Fixture().use { f->
+            f.start(remoteVtmPath="/opt/VTM tools/O'Reilly/vtm-tile");f.awaitOpen();f.roundTrip()
+            assertEquals(listOf("TARGET:'/opt/VTM tools/O'\\''Reilly/vtm-tile' -p codex-test-memory-only"),f.commands)
+            f.connection!!.close();f.awaitDone()
+            assertEquals(SshEndKind.CANCELLED,f.result.get().kind)
         }
     }
 

@@ -14,7 +14,8 @@ data class LocalProfile(
     val directory:String="", val environment:List<LocalEnv> = emptyList(),
     val script:String="", val config:String="",
     val host:String="",val user:String="",val port:Int=22,val remotePin:String="",val keyAuth:Boolean=false,
-    val jumpEnabled:Boolean=false,val jumpHost:SshJumpHost=SshJumpHost()
+    val jumpEnabled:Boolean=false,val jumpHost:SshJumpHost=SshJumpHost(),
+    val remoteVtmPath:String=""
 ) {
     fun targetLabel()=if(host.isBlank())"待填写 SSH 目标" else "$user@$host" + if(port==22)"" else ":$port"
     fun duplicate()=copy(id=UUID.randomUUID().toString(),name="$name 副本",environment=environment.toList())
@@ -40,6 +41,8 @@ data class LocalProfile(
             if(jumpHost.port !in 1..65535)put("jumpPort","端口应在 1–65535 之间")
         }
         if(remotePin.isNotEmpty() && !remotePin.matches(Regex("[A-Za-z0-9_.-]+")))put("remotePin","会话标识只能包含字母、数字、点、下划线和短横线")
+        if(remoteVtmPath.any{it=='\u0000' || it=='\r' || it=='\n'})put("remoteVtmPath","路径不能包含空字符或换行")
+        else if(!remoteVtmPath.isBlank() && !remoteVtmPath.startsWith("/"))put("remoteVtmPath","请填写可执行文件的绝对路径，或留空")
     }
     fun workingDirectory(home:File):File {
         val requested=if(directory.isBlank())home else File(directory).let{if(it.isAbsolute)it else File(home,directory)}
@@ -61,7 +64,7 @@ class LocalProfileStore(private val root:File) {
             val o=entries.getJSONObject(index);val env=o.getJSONArray("environment")
             LocalProfile(o.getString("id"),o.getString("name"),o.optString("directory"),
                 (0 until env.length()).map {val e=env.getJSONObject(it);LocalEnv(e.getString("name"),e.getString("value"))},o.optString("script"),o.optString("config"),o.optString("host"),o.optString("user"),o.optInt("port",22),o.optString("remotePin"),o.optBoolean("keyAuth",false))
-                .copy(jumpEnabled=o.optBoolean("jumpEnabled",false),jumpHost=o.optJSONObject("jumpHost")?.let{j->SshJumpHost(j.optString("host"),j.optString("user"),j.optInt("port",22),j.optBoolean("keyAuth",false))} ?: SshJumpHost())
+                .copy(remoteVtmPath=o.optString("remoteVtmPath"),jumpEnabled=o.optBoolean("jumpEnabled",false),jumpHost=o.optJSONObject("jumpHost")?.let{j->SshJumpHost(j.optString("host"),j.optString("user"),j.optInt("port",22),j.optBoolean("keyAuth",false))} ?: SshJumpHost())
                 .also{require(it.errors().isEmpty())}
         }.getOrNull() }.distinctBy{it.id}
         require(profiles.isNotEmpty())
@@ -70,7 +73,7 @@ class LocalProfileStore(private val root:File) {
     private fun write(state:LocalProfiles):LocalProfiles {
         require(root.isDirectory || root.mkdirs()) {"无法创建配置目录"}
         val json=JSONObject().put("selectedId",state.selectedId).put("items",JSONArray().also { a-> state.items.forEach{p->
-            a.put(JSONObject().put("id",p.id).put("name",p.name).put("directory",p.directory).put("script",p.script).put("config",p.config).put("host",p.host).put("user",p.user).put("port",p.port).put("remotePin",p.remotePin).put("keyAuth",p.keyAuth)
+            a.put(JSONObject().put("id",p.id).put("name",p.name).put("directory",p.directory).put("script",p.script).put("config",p.config).put("host",p.host).put("user",p.user).put("port",p.port).put("remotePin",p.remotePin).put("keyAuth",p.keyAuth).put("remoteVtmPath",p.remoteVtmPath)
                 .put("jumpEnabled",p.jumpEnabled).put("jumpHost",JSONObject().put("host",p.jumpHost.host).put("user",p.jumpHost.user).put("port",p.jumpHost.port).put("keyAuth",p.jumpHost.keyAuth))
                 .put("environment",JSONArray().also{env->p.environment.forEach{env.put(JSONObject().put("name",it.name).put("value",it.value))}}))
         } })

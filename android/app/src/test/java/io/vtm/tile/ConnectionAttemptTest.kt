@@ -5,7 +5,7 @@ import org.junit.Test
 
 /** State simulation only: no VTM, SSH, PTY or process cleanup. */
 class ConnectionAttemptTest {
-    private val profile=LocalProfile(name="SSH",host="example.test",user="alice",remotePin="codex-test-simulated")
+    private val profile=LocalProfile(name="SSH",host="example.test",user="alice",remotePin="codex-test-simulated",remoteVtmPath="/opt/VTM tools/vtm-tile")
     @Test fun everyNonIntentionalEndOffersTheSameProfile() {
         for(reason in listOf("正常退出","断网","认证失败","启动失败")) {
             val running=ConnectionAttempt().start(profile)
