@@ -183,6 +183,19 @@ class SshJumpIntegrationTest {
         }
     }
 
+    @Test fun windowsExecutableRunsOnlyOnTargetThroughJumpHost() {
+        Fixture().use { f->
+            val path="\\\\server\\share name\\O'Reilly\\vtm-tile.exe"
+            f.start(remoteVtmPath=path);f.awaitOpen();f.roundTrip()
+            assertEquals(1,f.commands.size)
+            assertTrue(f.commands.single().startsWith("TARGET:"))
+            val script=decodedWindowsCommand(f.commands.single().removePrefix("TARGET:"))
+            assertTrue(script.contains("'\\\\server\\share name\\O''Reilly\\vtm-tile.exe')) -CommandType Application -ErrorAction Stop) '-p' 'codex-test-memory-only'"))
+            f.connection!!.close();f.awaitDone()
+            assertEquals(SshEndKind.CANCELLED,f.result.get().kind)
+        }
+    }
+
     @Test fun encryptedKeysAreIndependentForEachEndpoint() {
         Fixture(keyAuth=true).use { f->
             f.start();f.awaitOpen();f.roundTrip();f.connection!!.close();f.awaitDone()

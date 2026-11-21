@@ -165,11 +165,11 @@ import androidx.compose.ui.window.DialogProperties
                     }
                     TextButton(onClick={advanced=!advanced},modifier=Modifier.testTag("local-profile-advanced")){Text(if(advanced)"收起高级选项" else "高级选项")}
                     if(advanced) {
-                        ProfileSection("远端程序","适用于 Linux、macOS 和 Termux 的可执行文件路径。") {
+                        ProfileSection("远端程序","适用于 Linux、macOS、Termux 和 Windows 的可执行文件路径。") {
                             Column(Modifier.fillMaxWidth().bringIntoViewRequester(remotePathRequester)) {
                                 OutlinedTextField(draft.remoteVtmPath,{draft=draft.copy(remoteVtmPath=it)},
                                     label={Text("远端 VTM 路径（可选）")},placeholder={Text("/usr/local/bin/vtm-tile")},
-                                    supportingText={Text("留空使用 vtm-tile；填写可执行文件的完整路径，不要附加参数")},
+                                    supportingText={Text("留空使用 vtm-tile；填写完整路径，不加引号或参数，例如 C:\\Tools\\vtm-tile.exe 或 \\\\server\\share\\vtm-tile.exe。Windows 路径要求远端提供 powershell.exe。")},
                                     isError="remoteVtmPath" in errors,modifier=Modifier.fillMaxWidth().testTag("local-profile-remote-vtm-path"),singleLine=true)
                                 ProfileError(errors["remoteVtmPath"])
                             }

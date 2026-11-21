@@ -59,7 +59,10 @@ class LocalProfileUiTest {
         compose.onNodeWithText("放弃修改").performClick()
         compose.runOnIdle{assertTrue(dismissed);assertNull(saved)}
     }
-    @Test fun remoteExecutablePathSavesReopensAndClearsBackToTheDefault() {
+    @Test fun remoteExecutablePathSavesReopensAndClearsBackToTheDefault() = remotePathRoundTrip("/opt/中文 VTM/O'Reilly/vtm-tile")
+    @Test fun windowsDrivePathSavesReopensAndClears() = remotePathRoundTrip("C:\\Program Files\\中文 O'Reilly\\vtm-tile.exe")
+    @Test fun windowsUncPathSavesReopensAndClears() = remotePathRoundTrip("\\\\server\\share name\\中文\\vtm-tile.exe")
+    private fun remotePathRoundTrip(executable:String) {
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val root=File(context.cacheDir,"profile-path-"+UUID.randomUUID())
         try {
@@ -72,7 +75,6 @@ class LocalProfileUiTest {
             }}
             compose.onNodeWithTag("local-profile-remote-vtm-path").assertDoesNotExist()
             compose.onNodeWithTag("local-profile-advanced").performScrollTo().performClick()
-            val executable="/opt/中文 VTM/O'Reilly/vtm-tile"
             compose.onNodeWithTag("local-profile-remote-vtm-path").performScrollTo().performTextReplacement(executable)
             compose.onNodeWithTag("local-profile-advanced").performScrollTo().performClick()
             compose.onNodeWithTag("local-profile-remote-vtm-path").assertDoesNotExist()

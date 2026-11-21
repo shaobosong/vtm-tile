@@ -42,7 +42,7 @@ data class LocalProfile(
         }
         if(remotePin.isNotEmpty() && !remotePin.matches(Regex("[A-Za-z0-9_.-]+")))put("remotePin","会话标识只能包含字母、数字、点、下划线和短横线")
         if(remoteVtmPath.any{it=='\u0000' || it=='\r' || it=='\n'})put("remoteVtmPath","路径不能包含空字符或换行")
-        else if(!remoteVtmPath.isBlank() && !remoteVtmPath.startsWith("/"))put("remoteVtmPath","请填写可执行文件的绝对路径，或留空")
+        else if(RemoteExecutablePath.kind(remoteVtmPath)==null)put("remoteVtmPath","请填写有效的可执行文件绝对路径，或留空")
     }
     fun workingDirectory(home:File):File {
         val requested=if(directory.isBlank())home else File(directory).let{if(it.isAbsolute)it else File(home,directory)}

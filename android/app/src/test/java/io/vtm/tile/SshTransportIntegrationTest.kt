@@ -26,6 +26,13 @@ class SshTransportIntegrationTest {
     @Test fun customExecutablePathPreservesBinaryStreamsAndRemoteExitDiagnostics() =
         execRoundTrip("/opt/VTM tools/O'Reilly/vtm-tile", "'/opt/VTM tools/O'\\''Reilly/vtm-tile' -p codex-test-memory-only")
 
+    @Test fun windowsExecutablePathPreservesBinaryStreamsAndRemoteExitDiagnostics() {
+        val path="C:\\Program Files\\O'Reilly\\vtm-tile.exe"
+        val expected=SshLaunch.remoteCommand(LocalProfile(host="fixture.test",user="fixture",remoteVtmPath=path,remotePin="codex-test-memory-only"))
+        assertTrue(decodedWindowsCommand(expected).contains("'C:\\Program Files\\O''Reilly\\vtm-tile.exe')) -CommandType Application -ErrorAction Stop) '-p' 'codex-test-memory-only'"))
+        execRoundTrip(path,expected)
+    }
+
     private fun execRoundTrip(remoteVtmPath:String,expectedCommand:String) {
         val payload = ByteArray(256) { it.toByte() }
         val result = AtomicReference<String>()

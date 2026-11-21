@@ -39,9 +39,9 @@ class SshLaunchTest {
         val spaced="/opt/ vtm-tile "
         assertEquals("'$spaced'",SshLaunch.remoteCommand(quoted.copy(remoteVtmPath=spaced)))
     }
-    @Test fun relativePathsWindowsPathsAndControlCharactersCannotBeLaunched() {
+    @Test fun relativePathsAndControlCharactersCannotBeLaunched() {
         for(path in listOf("vtm-tile","bin/vtm-tile","./bin/vtm-tile","~/bin/vtm-tile",
-            "${'$'}HOME/bin/vtm-tile","C:\\bin\\vtm-tile.exe","/opt/vtm\u0000tile","/opt/vtm\ntile","/opt/vtm\rtile","\n","\r\n")) {
+            "${'$'}HOME/bin/vtm-tile","/opt/vtm\u0000tile","/opt/vtm\ntile","/opt/vtm\rtile","\n","\r\n")) {
             val p=profile().copy(remoteVtmPath=path)
             assertTrue(path,"remoteVtmPath" in p.connectionErrors())
             try { SshLaunch.remoteCommand(p);fail("Invalid executable path accepted") }
