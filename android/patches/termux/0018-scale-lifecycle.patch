@@ -1,0 +1,74 @@
+diff --git a/terminal-view/src/main/java/com/termux/view/GestureAndScaleRecognizer.java b/terminal-view/src/main/java/com/termux/view/GestureAndScaleRecognizer.java
+--- a/terminal-view/src/main/java/com/termux/view/GestureAndScaleRecognizer.java
++++ b/terminal-view/src/main/java/com/termux/view/GestureAndScaleRecognizer.java
+@@ -17,7 +17,11 @@
+ 
+         boolean onFling(MotionEvent e, float velocityX, float velocityY);
+ 
++        default boolean onScaleBegin() { return true; }
++
+         boolean onScale(float focusX, float focusY, float scale);
++
++        default void onScaleEnd() {}
+ 
+         boolean onDown(float x, float y);
+ 
+@@ -77,12 +81,17 @@
+         mScaleDetector = new ScaleGestureDetector(context, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+             @Override
+             public boolean onScaleBegin(ScaleGestureDetector detector) {
+-                return true;
++                return mListener.onScaleBegin();
+             }
+ 
+             @Override
+             public boolean onScale(ScaleGestureDetector detector) {
+                 return mListener.onScale(detector.getFocusX(), detector.getFocusY(), detector.getScaleFactor());
++            }
++
++            @Override
++            public void onScaleEnd(ScaleGestureDetector detector) {
++                mListener.onScaleEnd();
+             }
+         });
+         mScaleDetector.setQuickScaleEnabled(false);
+diff --git a/terminal-view/src/main/java/com/termux/view/TerminalViewClient.java b/terminal-view/src/main/java/com/termux/view/TerminalViewClient.java
+--- a/terminal-view/src/main/java/com/termux/view/TerminalViewClient.java
++++ b/terminal-view/src/main/java/com/termux/view/TerminalViewClient.java
+@@ -26,6 +26,11 @@
+      * Callback function on scale events according to {@link ScaleGestureDetector#getScaleFactor()}.
+      */
+     float onScale(float scale);
++
++    /** Lifecycle callbacks let clients scope fractional scale accumulation to one gesture. */
++    default void onScaleBegin() {}
++
++    default void onScaleEnd() {}
+ 
+ 
+ 
+diff --git a/terminal-view/src/main/java/com/termux/view/TerminalView.java b/terminal-view/src/main/java/com/termux/view/TerminalView.java
+--- a/terminal-view/src/main/java/com/termux/view/TerminalView.java
++++ b/terminal-view/src/main/java/com/termux/view/TerminalView.java
+@@ -241,6 +241,21 @@
+             }
+ 
+             @Override
++            public boolean onScaleBegin() {
++                resetScrollGesture(true);
++                mScaleFactor = 1.f;
++                if (mEmulator == null || isSelectingText()) return false;
++                mClient.onScaleBegin();
++                return true;
++            }
++
++            @Override
++            public void onScaleEnd() {
++                mScaleFactor = 1.f;
++                mClient.onScaleEnd();
++            }
++
++            @Override
+             public boolean onScale(float focusX, float focusY, float scale) {
+                 resetScrollGesture(true);
+                 if (mEmulator == null || isSelectingText()) return true;

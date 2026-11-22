@@ -110,7 +110,8 @@ class FontSizeOverlayTest {
                 assertEquals(View.VISIBLE,hud.visibility)
                 assertTrue(number().text.toString().toFloat()>12f)
                 val applied=WorkspaceSettingsStore(view.context).load().font
-                assertEquals((applied*10).roundToInt()/10f,number().text.toString().toFloat(),.001f)
+                assertEquals(applied.toInt().toString(),number().text.toString())
+                assertEquals(applied.toInt().toFloat(),applied,0f)
             }
             // Replay MOVE events while the same two fingers stay down at an unchanged span.
             repeat(8) {
@@ -142,8 +143,8 @@ class FontSizeOverlayTest {
         waitUntil { hud.alpha<.99f }
         onMain {
             val alpha=hud.alpha
-            hud.showSize(14.2f)
-            assertEquals("14.2",number().text.toString())
+            hud.showSize(14f)
+            assertEquals("14",number().text.toString())
             assertEquals(View.VISIBLE,hud.visibility)
             // Resuming starts from the current opacity, including with animations disabled.
             assertTrue(hud.alpha>=alpha)
@@ -170,6 +171,22 @@ class FontSizeOverlayTest {
             touch(MotionEvent.ACTION_MOVE,view.width*.9f)
             assertEquals(View.INVISIBLE,hud.visibility)
         }
+    }
+
+    @Test fun substepMovementKeepsTheIntegerAndRendererWhileShowingTheHud() = onMain {
+        pinch(TerminalInputMode.TRACKPAD)
+        val size=number().text.toString()
+        val renderer=view.terminal.mRenderer
+        touch(MotionEvent.ACTION_MOVE,view.width*.35f*1.9f*1.001f)
+        assertEquals(size,number().text.toString())
+        assertSame(renderer,view.terminal.mRenderer)
+        assertEquals(View.VISIBLE,hud.visibility)
+        touch(MotionEvent.ACTION_CANCEL,100f)
+        view.setFontSize(13.56f)
+        assertEquals(14f,WorkspaceSettingsStore(view.context).load().font,0f)
+        assertEquals(View.INVISIBLE,hud.visibility)
+        hud.showSize(13.56f)
+        assertEquals("14",number().text.toString())
     }
 
     @Test fun geometryIsStableCenteredPassiveAndAdaptsToTheViewport() {

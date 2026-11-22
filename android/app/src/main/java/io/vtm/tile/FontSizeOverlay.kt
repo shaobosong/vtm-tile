@@ -13,7 +13,6 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.graphics.toArgb
-import java.util.Locale
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
@@ -35,7 +34,7 @@ internal class FontSizeOverlay(context:Context):LinearLayout(context) {
         gravity=Gravity.CENTER
         setSingleLine()
         // Reserve the widest formatted value, including at larger system font scales.
-        minimumWidth=ceil(paint.measureText("24.0")).toInt()
+        minimumWidth=ceil(paint.measureText("24")).toInt()
     }
     private var colors:ColorScheme?=null
     private var targetAlpha=0f
@@ -84,7 +83,7 @@ internal class FontSizeOverlay(context:Context):LinearLayout(context) {
     }
 
     fun showSize(size:Float) {
-        val text=String.format(Locale.ROOT,"%.1f",size).removeSuffix(".0")
+        val text=normalizedFontSize(size).toInt().toString()
         if(number.text!=text)number.text=text
         removeCallbacks(fadeOut)
         if(targetAlpha!=1f || visibility!=VISIBLE) {

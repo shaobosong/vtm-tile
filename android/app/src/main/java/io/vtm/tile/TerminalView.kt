@@ -34,15 +34,22 @@ class TerminalView internal constructor(context:Context,val keyboardState:Worksp
     private var font=settingsStore.load().font
     private val fonts=WorkspaceFonts(context)
     private var appliedFamily:List<String>?=null
+    private val pinchFontScale=PinchFontScale()
+    private var appliedInputMode=TerminalInputMode.DIRECT
+    private var appliedFit=false
     private val keyboard=WorkspaceKeyboardController(terminal,keyboardState,readAllowed={inputEnabled},cancelGesture={terminal.cancelAnchoredDrag()})
-    private val trackpad:TrackpadController=TrackpadController(terminal,{trackpadOverlay.invalidate()},::scaleFont)
+    private val trackpad:TrackpadController=TrackpadController(terminal,{trackpadOverlay.invalidate()},::scaleFont,::beginFontScale,pinchFontScale::end)
     private val trackpadOverlay:android.view.View=object:android.view.View(context) {
         init { importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_NO }
         override fun onDraw(canvas:android.graphics.Canvas) { if(interactionAllowed)trackpad.draw(canvas) }
     }
     private val fontSizeOverlay=FontSizeOverlay(context)
     internal fun setFontSizeOverlayColors(colors:androidx.compose.material3.ColorScheme) { fontSizeOverlay.setColors(colors) }
-    fun setInputMode(mode:TerminalInputMode,fit:Boolean,settings:TrackpadSettings=TrackpadSettings()) { trackpad.configure(mode,fit,settings) }
+    fun setInputMode(mode:TerminalInputMode,fit:Boolean,settings:TrackpadSettings=TrackpadSettings()) {
+        if(mode!=appliedInputMode || fit!=appliedFit)pinchFontScale.end()
+        appliedInputMode=mode;appliedFit=fit
+        trackpad.configure(mode,fit,settings)
+    }
     init {
         isFocusable=false
         isFocusableInTouchMode=false
@@ -58,8 +65,11 @@ class TerminalView internal constructor(context:Context,val keyboardState:Worksp
             override fun onKeyDown(code:Int,e:KeyEvent,session:TerminalSession?)=!inputEnabled || directPhysical(code,e,true)
             override fun isSoftKeyboardEnabled()=keyboard.enabled && inputEnabled
             override fun onBackBeforeIme(event:KeyEvent)=keyboard.backBeforeIme(event)
+            override fun onScaleBegin() = beginFontScale()
+            override fun onScaleEnd() = pinchFontScale.end()
             override fun onScale(scale:Float):Float {
-                if(scale<.9f || scale>1.1f) { scaleFont(scale);return 1f };return scale
+                scaleFont(scale)
+                return 1f
             }
             override fun readControlKey()=modifierState?.ctrl!=0 && modifierState!=null
             override fun readAltKey()=modifierState?.alt!=0 && modifierState!=null
@@ -170,6 +180,7 @@ class TerminalView internal constructor(context:Context,val keyboardState:Worksp
             showDirect(screen)
             terminal.onScreenUpdated()
         } else {
+            pinchFontScale.end()
             fontSizeOverlay.clear()
             trackpad.cancel()
             terminal.cancelGestureDrag()
@@ -183,13 +194,22 @@ class TerminalView internal constructor(context:Context,val keyboardState:Worksp
             directPressedText.clear()
         }
     }
+    private fun beginFontScale() {
+        if(inputEnabled)pinchFontScale.begin(font) else pinchFontScale.end()
+    }
     private fun scaleFont(factor:Float) {
-        if(!inputEnabled || !factor.isFinite() || factor<=0f || factor==1f)return
-        setFontSize(font*factor)
+        if(!inputEnabled){pinchFontScale.end();return}
+        val next=pinchFontScale.scale(factor)?:return
+        applyFontSize(next.toFloat(),true)
         fontSizeOverlay.showSize(font)
     }
     fun setFontSize(size:Float,persist:Boolean=true) {
-        val next=size.coerceIn(8f,24f)
+        val next=normalizedFontSize(size)
+        if(next==font && terminal.mRenderer!=null)return
+        pinchFontScale.end()
+        applyFontSize(next,persist)
+    }
+    private fun applyFontSize(next:Float,persist:Boolean) {
         if(next==font && terminal.mRenderer!=null)return
         font=next
         terminal.setTextSize((font*resources.displayMetrics.density).toInt().coerceAtLeast(1))
@@ -232,6 +252,7 @@ class TerminalView internal constructor(context:Context,val keyboardState:Worksp
         interactionAllowed=allowed
         trackpadOverlay.invalidate()
         if(!allowed){
+            pinchFontScale.end()
             fontSizeOverlay.clear()
             trackpad.cancel()
             terminal.cancelGestureDrag()
@@ -242,7 +263,7 @@ class TerminalView internal constructor(context:Context,val keyboardState:Worksp
     }
     override fun dispatchTouchEvent(event:android.view.MotionEvent):Boolean {
         if(!interactionAllowed)return true
-        if(event.actionMasked==android.view.MotionEvent.ACTION_CANCEL){fontSizeOverlay.clear()}
+        if(event.actionMasked==android.view.MotionEvent.ACTION_CANCEL){pinchFontScale.end();fontSizeOverlay.clear()}
         if(inputEnabled && trackpad.touch(event))return true
         return super.dispatchTouchEvent(event)
     }
@@ -253,6 +274,7 @@ class TerminalView internal constructor(context:Context,val keyboardState:Worksp
     }
     override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int) {
         super.onSizeChanged(w,h,oldw,oldh)
+        pinchFontScale.end()
         trackpad.cancel()
     }
     override fun onLayout(changed:Boolean,left:Int,top:Int,right:Int,bottom:Int) {
@@ -261,7 +283,7 @@ class TerminalView internal constructor(context:Context,val keyboardState:Worksp
     }
     override fun onWindowVisibilityChanged(visibility:Int) {
         super.onWindowVisibilityChanged(visibility)
-        if(visibility!=VISIBLE){fontSizeOverlay.clear();trackpad.cancel()}
+        if(visibility!=VISIBLE){pinchFontScale.end();fontSizeOverlay.clear();trackpad.cancel()}
     }
     override fun dispatchKeyEvent(event:KeyEvent):Boolean = if(!interactionAllowed)true else super.dispatchKeyEvent(event)
     private val inputEnabled get() = interactionAllowed && workspaceReady()
@@ -285,9 +307,10 @@ class TerminalView internal constructor(context:Context,val keyboardState:Worksp
         super.onWindowFocusChanged(hasWindowFocus)
         keyboard.focusChanged(hasWindowFocus)
         if(inputEnabled)Workspace.direct?.focus(hasWindowFocus)
-        if(!hasWindowFocus){fontSizeOverlay.clear();trackpad.cancel();directAccent=0;directPressedText.clear()}
+        if(!hasWindowFocus){pinchFontScale.end();fontSizeOverlay.clear();trackpad.cancel();directAccent=0;directPressedText.clear()}
     }
     override fun onDetachedFromWindow() {
+        pinchFontScale.end()
         fontSizeOverlay.clear()
         trackpad.dispose()
         backgroundJob?.cancel()

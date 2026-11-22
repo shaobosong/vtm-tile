@@ -15,7 +15,9 @@ import com.termux.view.TerminalView as TermuxView
 internal class TrackpadController(
     private val terminal: TermuxView,
     private val invalidate: () -> Unit,
-    private val scale: (Float) -> Unit
+    private val scale: (Float) -> Unit,
+    private val scaleBegin: () -> Unit = {},
+    private val scaleEnd: () -> Unit = {}
 ) {
     private val configuration = ViewConfiguration.get(terminal.context)
     private val handler = Handler(Looper.getMainLooper())
@@ -47,6 +49,8 @@ internal class TrackpadController(
             }
             override fun cancelMouse() { terminal.directInput?.cancelMouse() }
             override fun scale(factor: Float) { scale.invoke(factor); updateGeometry() }
+            override fun scaleBegin() = scaleBegin.invoke()
+            override fun scaleEnd() = scaleEnd.invoke()
             override fun dragging(active: Boolean) = invalidate()
         }
     )

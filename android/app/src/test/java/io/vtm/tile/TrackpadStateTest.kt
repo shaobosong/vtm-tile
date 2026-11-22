@@ -8,6 +8,7 @@ class TrackpadStateTest {
         data class Mouse(val button: Int, val x: Float, val y: Float, val pressed: Boolean)
         val events = mutableListOf<Mouse>()
         val scales = mutableListOf<Float>()
+        val scaleLifecycle = mutableListOf<String>()
         val dragging = mutableListOf<Boolean>()
         var cancels = 0
         val state = TrackpadState(8f, 40f, 500, 300, this).apply { resize(400f, 200f); cellWidth = 10f; cellHeight = 20f }
@@ -18,7 +19,9 @@ class TrackpadStateTest {
         override fun pointer(x: Float, y: Float) = Unit
         override fun mouse(button: Int, x: Float, y: Float, pressed: Boolean) { events.add(Mouse(button, x, y, pressed)) }
         override fun cancelMouse() { cancels++ }
-        override fun scale(factor: Float) { scales.add(factor) }
+        override fun scale(factor: Float) { scales.add(factor);scaleLifecycle.add("scale") }
+        override fun scaleBegin() { scaleLifecycle.add("begin") }
+        override fun scaleEnd() { scaleLifecycle.add("end") }
         override fun dragging(active: Boolean) { dragging.add(active) }
         fun codes() = events.map { it.button }
     }
@@ -137,6 +140,26 @@ class TrackpadStateTest {
         val scroll = Replay(); scroll.pair(); scroll.movePair(-20f)
         scroll.state.move(listOf(scroll.p(-40f), scroll.p(80f, id = 1)), 110)
         assertTrue(scroll.scales.isEmpty()); assertTrue(scroll.events.all { it.button in 66..67 })
+        assertTrue(scroll.scaleLifecycle.isEmpty())
+    }
+
+    @Test fun everyPinchTerminationEndsExactlyOnceAndTheNextGestureStartsFresh() {
+        for(ending in listOf("lift","cancel","third-finger","new-down","lost-pointer")) {
+            val r=Replay();r.pair()
+            r.state.move(listOf(r.p(20f),r.p(80f,id=1)),100)
+            assertEquals(listOf("begin","scale"),r.scaleLifecycle)
+            when(ending) {
+                "lift" -> { r.state.lift(200,false);r.state.lift(220,true) }
+                "cancel" -> r.state.cancel()
+                "third-finger" -> r.state.addFinger(listOf(r.p(20f),r.p(80f,id=1),r.p(100f,id=2)))
+                "new-down" -> r.down(250)
+                "lost-pointer" -> r.state.move(listOf(r.p(20f),r.p(80f,id=3)),200)
+            }
+            r.state.cancel();r.state.cancel()
+            assertEquals(ending,listOf("begin","scale","end"),r.scaleLifecycle)
+            r.pair();r.state.move(listOf(r.p(20f),r.p(80f,id=1)),300)
+            assertEquals(listOf("begin","scale","end","begin","scale"),r.scaleLifecycle)
+        }
     }
 
     @Test fun pointerIdsCanReorderWithoutChangingPinchOrScroll() {

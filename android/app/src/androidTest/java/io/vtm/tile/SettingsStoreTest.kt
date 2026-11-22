@@ -7,6 +7,28 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SettingsStoreTest {
+    @Test fun legacyFloatFontSizesNormalizeOnReadAndSaveWithoutChangingPreferenceType() {
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val prefix="codex-font-size-${java.util.UUID.randomUUID()}-"
+        val isolated=object:ContextWrapper(context) {
+            override fun getSharedPreferences(name:String,mode:Int)=super.getSharedPreferences(prefix+name,mode)
+        }
+        try {
+            val store=WorkspaceSettingsStore(isolated)
+            for((value,expected) in listOf(12.49f to 12f,13.56f to 14f,-1f to 8f,100f to 24f,
+                Float.NaN to 12f,Float.POSITIVE_INFINITY to 12f,Float.NEGATIVE_INFINITY to 12f)) {
+                store.preferences.edit().putFloat("font",value).commit()
+                assertEquals(expected,store.load().font,0f)
+                store.save(store.load().copy(font=value))
+                assertEquals(expected,store.preferences.getFloat("font",0f),0f)
+                assertEquals(expected,WorkspaceSettingsStore(isolated).load().font,0f)
+            }
+        } finally {
+            context.deleteSharedPreferences(prefix+"appearance")
+            context.deleteSharedPreferences(prefix+"shortcuts")
+        }
+    }
+
     @Test fun migratesLegacyLayoutAndCommitsTheWholePageInOnePreferenceEdit() {
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val prefix="codex-settings-${java.util.UUID.randomUUID()}-"

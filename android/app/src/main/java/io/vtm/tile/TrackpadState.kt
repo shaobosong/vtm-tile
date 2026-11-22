@@ -17,6 +17,8 @@ internal class TrackpadState(
         fun mouse(button: Int, x: Float, y: Float, pressed: Boolean)
         fun cancelMouse()
         fun scale(factor: Float)
+        fun scaleBegin() {}
+        fun scaleEnd() {}
         fun dragging(active: Boolean) {}
     }
     private enum class Gesture { IDLE, SINGLE, PAIR, SCROLL_X, SCROLL_Y, SCALE, SUPPRESSED }
@@ -54,6 +56,7 @@ internal class TrackpadState(
     }
 
     fun down(point: Point, time: Long) {
+        endScale()
         release()
         gesture = Gesture.SINGLE
         start = point; previous = point; downTime = time; moved = false
@@ -111,6 +114,7 @@ internal class TrackpadState(
             val dx = current.x - pairCenter.x; val dy = current.y - pairCenter.y
             if (pairSpan > 0f && abs(span - pairSpan) > slop && abs(span / pairSpan - 1f) > .1f) {
                 gesture = Gesture.SCALE; rightEligible = false
+                output.scaleBegin()
             } else if (hypot(dx, dy) > slop) {
                 gesture = if (abs(dx) > abs(dy)) Gesture.SCROLL_X else Gesture.SCROLL_Y
                 rightEligible = false
@@ -137,6 +141,7 @@ internal class TrackpadState(
 
     /** Called on the first lift of a pair; the remaining finger is suppressed until all lift. */
     fun lift(time: Long, final: Boolean) {
+        endScale()
         when (gesture) {
             Gesture.SINGLE -> {
                 if (final) {
@@ -153,12 +158,14 @@ internal class TrackpadState(
     }
 
     fun cancel() {
+        endScale()
         if (leftDown) { output.cancelMouse(); leftDown = false; output.dragging(false) }
         gesture = Gesture.SUPPRESSED
         lastTap = null; rightEligible = false; remainder = 0f
     }
 
-    private fun suppress() { release(); gesture = Gesture.SUPPRESSED; lastTap = null; rightEligible = false }
+    private fun endScale() { if(gesture==Gesture.SCALE)output.scaleEnd() }
+    private fun suppress() { endScale(); release(); gesture = Gesture.SUPPRESSED; lastTap = null; rightEligible = false }
     private fun press() { leftDown = true; output.mouse(0, x, y, true); output.dragging(true) }
     private fun release() { if (leftDown) { output.mouse(0, x, y, false); leftDown = false; output.dragging(false) } }
     private fun click(button: Int) { output.mouse(button, x, y, true); output.mouse(button, x, y, false) }

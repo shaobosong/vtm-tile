@@ -156,6 +156,10 @@ Keep patch files in LF format. Never commit changes inside a submodule as a
 substitute for a patch. Run `python android/tests/test_prepare_deps.py` and
 rebuild the APK after updating pins or patches.
 
+`0018-scale-lifecycle.patch` forwards scale begin/end events to clients through
+default callbacks and resets the view's accumulated factor at gesture boundaries.
+The application uses these events to scope integer font-step accumulation to one pinch.
+
 Termux license notices are retained in `android/licenses/licenses/` and included
 in APK assets. Native licenses are collected from the actual prepared sources.
 Keep upstream notices and attribution when refreshing patches.
