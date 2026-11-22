@@ -19,11 +19,12 @@ class AnchoredDragStateTest {
         fun select() {
             down(10f,20f,0);state.longPress(500)
             state.move(30f,40f);state.up(31f,41f,600)
+            assertTrue(state.hasMenuRequest());assertTrue(state.confirmMenuAnchor(1))
         }
         fun drag() {select();down(200f,300f,10_000);state.longPress(10_500)}
     }
 
-    @Test fun firstLongPressOnlyAdjustsLocallyAndReleasePinsTheFinalPoint() {
+    @Test fun firstLongPressOnlyAdjustsLocallyAndReleaseWaitsForMenuConfirmation() {
         val f=Fixture();f.down(10f,20f,0)
         f.state.longPress(499);assertFalse(f.state.needsMagnifier())
         f.state.longPress(500)
@@ -31,6 +32,9 @@ class AnchoredDragStateTest {
         f.state.move(70f,80f)
         assertEquals(70f,f.state.targetX,0f);assertEquals(80f,f.state.targetY,0f)
         f.state.up(72f,82f,800)
+        assertTrue(f.state.hasMenuRequest());assertFalse(f.state.hasAnchor())
+        assertFalse(f.state.confirmMenuAnchor(0));assertFalse(f.state.confirmMenuAnchor(4))
+        assertTrue(f.state.confirmMenuAnchor(1))
         assertTrue(f.state.isAnchorWaiting());assertTrue(f.state.hasAnchor());assertFalse(f.state.needsMagnifier())
         assertEquals(72f,f.state.anchorX,0f);assertEquals(82f,f.state.anchorY,0f)
         assertTrue(f.events.isEmpty())
@@ -151,7 +155,8 @@ class AnchoredDragStateTest {
         assertEquals("cancel",f.events.last());assertEquals(3,f.events.size)
         assertFalse(f.state.hasAnchoredDrag())
         f.down(10f,20f,2000);f.state.longPress(2500)
-        assertEquals("10.0,20.0:down",f.events.last())
+        assertEquals(3,f.events.size) // Direct long press remains local until movement.
+        f.state.move(30f,20f);assertEquals("10.0,20.0:down",f.events[3])
     }
 
     @Test fun cancelingALocalAnchorKeepsTheChosenLongPressMode() {
@@ -179,5 +184,26 @@ class AnchoredDragStateTest {
     @Test fun excessiveMotionAtReleaseCancelsTheWaitingGestureWithoutClicking() {
         val f=Fixture();f.select();f.down(100f,100f,1000);f.state.up(120f,100f,1100)
         assertTrue(f.state.isScrolling());assertFalse(f.state.hasAnchoredDrag());assertTrue(f.events.isEmpty())
+    }
+
+    @Test fun doubleAndTripleAnchorConfirmationStaysLocalAndHoldsOnlyTheLastPress() {
+        for(clicks in 1..3) {
+            val f=Fixture();f.down(10f,20f,0);f.state.longPress(500);f.state.up(31f,41f,600)
+            assertTrue(f.state.confirmMenuAnchor(clicks));assertTrue(f.events.isEmpty())
+            assertFalse(f.state.hasMenuRequest());assertTrue(f.state.isAnchorWaiting())
+            f.down(200f,300f,1000);f.state.longPress(1500);f.state.longPress(1600)
+            val leading=List(clicks-1){listOf("31.0,41.0:down","31.0,41.0:up")}.flatten()
+            assertEquals(leading+listOf("31.0,41.0:down","200.0,300.0:move"),f.events)
+            f.state.up(210f,310f,1700)
+            assertEquals("210.0,310.0:up",f.events.last());assertFalse(f.state.hasMenuRequest())
+            assertFalse(f.state.hasAnchoredDrag())
+        }
+    }
+
+    @Test fun dismissingMenuNeverCreatesAnAnchorOrChainsTheNextPress() {
+        val f=Fixture();f.down(10f,20f,0);f.state.longPress(500);f.state.up(10f,20f,600)
+        f.state.dismissMenu();assertFalse(f.state.hasAnchoredDrag());assertTrue(f.events.isEmpty())
+        f.down(10f,20f,650);assertFalse(f.state.isDragging());f.state.up(10f,20f,670)
+        assertEquals(listOf("10.0,20.0:down","10.0,20.0:up"),f.events)
     }
 }

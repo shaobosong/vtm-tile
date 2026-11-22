@@ -160,6 +160,29 @@ rebuild the APK after updating pins or patches.
 default callbacks and resets the view's accumulated factor at gesture boundaries.
 The application uses these events to scope integer font-step accumulation to one pinch.
 
+`0019-long-press-actions.patch` defers direct long-press button-down until motion
+crosses touch slop. A stationary release opens a native floating ActionMode with
+left/right actions and double/triple click overflow actions. Anchored selection stays
+local and opens the full menu on release; only an explicit anchor action arms a
+one-, two- or three-press drag. Its next long press holds the final press and moves
+to the finger, releasing without another menu. The glyph mask is visible only
+while a confirmed anchor waits. The Abc anchor action appears only in anchored mode.
+Primary titles use 24 dp ImageSpans. On each draw, SystemMenuIconSpan reads night
+mode from system Resources and resolves the corresponding framework foreground,
+independently of the app setting, owner theme or text Paint. Light system mode uses
+dark icons and dark mode uses light icons. Mouse icons restore their first-version geometry: the original outline, mirrored
+left/right button fills, a solid centerline and a horizontal divider, without a
+separate wheel or inverted capsule. The original owner-theme tint is not restored. The selected-A Abc icon has no caret. No middle-button action is added.
+Menus share gesture cancellation and geometry invalidation, with no settings or
+DirectVT protocol changes. Copy/Apply text selection retains its native action mode.
+Host-only NativeMenuRenderingTest and NativeMenuTransportTest exercise the actual
+title factory, framework button layout, graphics and title conversions without SSH
+or a phone. They cover 36 production icon cases across system mode, all three app
+settings and both owner themes, same-span recoloring after a system switch, wheel
+geometry and the caret removal. Reports and PNGs are written to
+app/build/reports/native-menu/<test-task>/. These AOSP host checks do not certify
+Honor/MagicOS rendering on a physical device.
+
 Termux license notices are retained in `android/licenses/licenses/` and included
 in APK assets. Native licenses are collected from the actual prepared sources.
 Keep upstream notices and attribution when refreshing patches.

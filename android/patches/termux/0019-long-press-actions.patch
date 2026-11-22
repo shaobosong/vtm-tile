@@ -1,0 +1,382 @@
+--- a/terminal-view/src/main/java/com/termux/view/GestureDragState.java
++++ b/terminal-view/src/main/java/com/termux/view/GestureDragState.java
+@@ -6,7 +6,7 @@
+         void mouse(float x, float y, boolean pressed, boolean moved);
+         default void cancel(float x, float y) { mouse(x, y, false, false); }
+     }
+-    private enum Mode { IDLE, PENDING, DRAG, SCROLL, MULTI, ANCHOR_ADJUST, ARMED, ARMED_PENDING, ANCHORED_DRAG }
++    private enum Mode { IDLE, PENDING, LONG_PENDING, MENU, DRAG, SCROLL, MULTI, ANCHOR_ADJUST, ARMED, ARMED_PENDING, ANCHORED_DRAG }
+     private Mode mode = Mode.IDLE;
+     private final float slop2, doubleSlop2;
+     private final long longTimeout, doubleTimeout;
+@@ -14,6 +14,7 @@
+     private float sx, sy, x, y, lastX, lastY, rawTouchX, rawTouchY;
+     private float anchorX, anchorY, pinX, pinY;
+     private boolean longPressAnchored;
++    private int anchorClicks=1;
+     private TapRegion startRegion, anchorRegion;
+     private long downTime, lastUp;
+     private boolean chain, moved, cellMode, lastCellMode, aligned;
+@@ -60,12 +61,16 @@
+         if (time-downTime < longTimeout) return;
+         if (mode==Mode.ARMED_PENDING) {
+             mode=Mode.ANCHORED_DRAG;
++            for (int i=1;i<anchorClicks;i++) {
++                output.mouse(pinX,pinY,true,false);
++                output.mouse(pinX,pinY,false,false);
++            }
+             output.mouse(pinX,pinY,true,false);
+             output.mouse(x,y,true,true);
+         } else if (mode==Mode.PENDING) {
+-            x=sx;y=sy;
++            x=rawTouchX;y=rawTouchY;
+             if (longPressAnchored) { mode=Mode.ANCHOR_ADJUST;chain=false; }
+-            else { mode=Mode.DRAG;output.mouse(x,y,true,false); }
++            else mode=Mode.LONG_PENDING;
+         }
+     }
+     public void move(float x,float y) {
+@@ -76,6 +81,10 @@
+     private void update(float rawX,float rawY) {
+         rawTouchX=rawX;rawTouchY=rawY;
+         if(distance(rawX,rawY,sx,sy)>slop2)moved=true;
++        if(mode==Mode.LONG_PENDING && moved) {
++            mode=Mode.DRAG;
++            output.mouse(sx,sy,true,false);
++        }
+         if((mode==Mode.PENDING || mode==Mode.ARMED_PENDING) && moved)mode=Mode.SCROLL;
+         if(aligned) {
+             x=anchorX+(moved?rawX-sx:0f);y=anchorY+(moved?rawY-sy:0f);
+@@ -86,10 +95,12 @@
+     }
+     /** For the first click use the cell actually sent at release, including a small cross-cell jitter. */
+     public void up(float rawX,float rawY,long time,TapRegion actualRegion) {
++        boolean waitingForDrag=mode==Mode.LONG_PENDING;
+         update(rawX,rawY);
+-        if (mode==Mode.ANCHOR_ADJUST) {
+-            pinX=x;pinY=y;chain=false;mode=Mode.ARMED;return;
++        if (mode==Mode.ANCHOR_ADJUST || mode==Mode.LONG_PENDING) {
++            pinX=x;pinY=y;chain=false;mode=Mode.MENU;return;
+         }
++        if (waitingForDrag && mode==Mode.DRAG) output.mouse(x,y,true,true);
+         // A short tap leaves anchoring and enters the same click/chain path as an ordinary tap.
+         if (mode==Mode.ARMED_PENDING) mode=Mode.PENDING;
+         if (mode==Mode.ANCHORED_DRAG) { release();chain=false;mode=Mode.IDLE;return; }
+@@ -106,14 +117,21 @@
+     public void cancel() { cancelDrag();chain=false;aligned=false;mode=Mode.IDLE; }
+     private void cancelDrag() { if(isDragging())output.cancel(x,y); }
+     private void release() { if(isDragging())output.mouse(x,y,false,false); }
++    public boolean hasMenuRequest() { return mode==Mode.MENU; }
++    /** Menu confirmation is local; the next long press emits all clicks at the chosen source. */
++    public boolean confirmMenuAnchor(int clicks) {
++        if(mode!=Mode.MENU || !longPressAnchored || clicks<1 || clicks>3)return false;
++        anchorClicks=clicks;chain=false;mode=Mode.ARMED;return true;
++    }
++    public void dismissMenu() { if(mode==Mode.MENU)cancel(); }
+     public boolean isScrolling() { return mode==Mode.SCROLL; }
+     public boolean isDragging() { return mode==Mode.DRAG || mode==Mode.ANCHORED_DRAG; }
+     public boolean isAdjustingAnchor() { return mode==Mode.ANCHOR_ADJUST; }
+-    public boolean needsMagnifier() { return isDragging() || isAdjustingAnchor(); }
++    public boolean needsMagnifier() { return isDragging() || isAdjustingAnchor() || mode==Mode.LONG_PENDING; }
+     public boolean isAnchorWaiting() { return mode==Mode.ARMED; }
+     public boolean isAnchorPending() { return mode==Mode.ARMED_PENDING; }
+     public boolean hasAnchor() { return mode==Mode.ARMED || mode==Mode.ARMED_PENDING || mode==Mode.ANCHORED_DRAG; }
+-    public boolean hasAnchoredDrag() { return isAdjustingAnchor() || hasAnchor(); }
++    public boolean hasAnchoredDrag() { return isAdjustingAnchor() || hasAnchor() || (longPressAnchored && hasMenuRequest()); }
+     public float getAnchorX() { return pinX; }
+     public float getAnchorY() { return pinY; }
+     public float getTargetX() { return x; }
+--- /dev/null
++++ b/terminal-view/src/main/java/com/termux/view/LongPressActionMenu.java
+@@ -0,0 +1,80 @@
++package com.termux.view;
++
++import android.graphics.Rect;
++import android.graphics.drawable.Drawable;
++import android.text.SpannableString;
++import android.text.Spanned;
++import android.view.ActionMode;
++import android.view.Menu;
++import android.view.MenuItem;
++import android.view.View;
++
++/** Platform floating toolbar. Its position is frozen at the released terminal point. */
++final class LongPressActionMenu extends ActionMode.Callback2 {
++    static final int LEFT=1, RIGHT=2, DOUBLE=3, TRIPLE=4, ANCHOR=5, DOUBLE_ANCHOR=6, TRIPLE_ANCHOR=7;
++    final float x,y;
++    private final TerminalView owner;
++    private final boolean anchored;
++    private ActionMode actionMode;
++    private boolean finishing,destroyed;
++
++    LongPressActionMenu(TerminalView owner,boolean anchored,float x,float y) {
++        this.owner=owner;this.anchored=anchored;this.x=x;this.y=y;
++    }
++
++    boolean show() {
++        ActionMode created=owner.startActionMode(this,ActionMode.TYPE_FLOATING);
++        if(destroyed)return false;
++        actionMode=created;
++        return created!=null;
++    }
++
++    private void primary(Menu menu,int id,int title,int icon) {
++        // FloatingToolbar hides ordinary item icons. Its title image uses the system's
++        // night-mode palette rather than this View's fixed host theme or Compose colors.
++        Drawable drawable=owner.getContext().getDrawable(icon).mutate();
++        int size=Math.round(24*owner.getResources().getDisplayMetrics().density);
++        drawable.setBounds(0,0,size,size);
++        SpannableString glyph=new SpannableString("\uFFFC");
++        glyph.setSpan(new SystemMenuIconSpan(drawable),0,1,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
++        String label=owner.getContext().getString(title);
++        menu.add(Menu.NONE,id,id,glyph).setTitleCondensed(label)
++            .setContentDescription(label).setTooltipText(label)
++            .setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS);
++    }
++
++    @Override public boolean onCreateActionMode(ActionMode mode,Menu menu) {
++        actionMode=mode;
++        primary(menu,LEFT,R.string.mouse_left_click,R.drawable.ic_mouse_left_click);
++        primary(menu,RIGHT,R.string.mouse_right_click,R.drawable.ic_mouse_right_click);
++        if(anchored)primary(menu,ANCHOR,R.string.mouse_drag_anchor,R.drawable.ic_mouse_drag_anchor);
++        menu.add(Menu.NONE,DOUBLE,10,R.string.mouse_double_click).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
++        menu.add(Menu.NONE,TRIPLE,11,R.string.mouse_triple_click).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
++        if(anchored) {
++            menu.add(Menu.NONE,DOUBLE_ANCHOR,12,R.string.mouse_double_anchor).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
++            menu.add(Menu.NONE,TRIPLE_ANCHOR,13,R.string.mouse_triple_anchor).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
++        }
++        return true;
++    }
++
++    @Override public boolean onPrepareActionMode(ActionMode mode,Menu menu) { return false; }
++    @Override public boolean onActionItemClicked(ActionMode mode,MenuItem item) {
++        int id=item.getItemId();
++        if(id<LEFT || id>TRIPLE_ANCHOR || (id>=ANCHOR && !anchored))return false;
++        if(!finishing && !destroyed && mode==actionMode)owner.performLongPressAction(this,id);
++        return true;
++    }
++    @Override public void onGetContentRect(ActionMode mode,View view,Rect outRect) {
++        owner.getLongPressMenuRect(x,y,outRect);
++    }
++    @Override public void onDestroyActionMode(ActionMode mode) {
++        if(destroyed)return;
++        destroyed=true;actionMode=null;
++        if(!finishing)owner.onLongPressMenuDismissed(this);
++    }
++    void dismiss() {
++        finishing=true;
++        ActionMode mode=actionMode;actionMode=null;
++        if(mode!=null)mode.finish();
++    }
++}
+--- /dev/null
++++ b/terminal-view/src/main/java/com/termux/view/SystemMenuIconSpan.java
+@@ -0,0 +1,30 @@
++package com.termux.view;
++
++import android.content.res.Configuration;
++import android.content.res.Resources;
++import android.content.res.TypedArray;
++import android.graphics.Canvas;
++import android.graphics.Color;
++import android.graphics.Paint;
++import android.graphics.drawable.Drawable;
++import android.text.style.ImageSpan;
++
++/** Native menu icons follow system night mode, independently of the app and its host theme. */
++final class SystemMenuIconSpan extends ImageSpan {
++    SystemMenuIconSpan(Drawable drawable) { super(drawable,ImageSpan.ALIGN_BOTTOM); }
++
++    private static int systemForeground() {
++        Resources system=Resources.getSystem();
++        boolean night=(system.getConfiguration().uiMode&Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
++        Resources.Theme theme=system.newTheme();
++        theme.applyStyle(night?android.R.style.Theme_DeviceDefault:android.R.style.Theme_DeviceDefault_Light,true);
++        TypedArray colors=theme.obtainStyledAttributes(new int[]{android.R.attr.textColorPrimary});
++        try { return colors.getColor(0,night?Color.WHITE:Color.BLACK); }
++        finally { colors.recycle(); }
++    }
++
++    @Override public void draw(Canvas canvas,CharSequence text,int start,int end,float x,int top,int y,int bottom,Paint paint) {
++        getDrawable().setTint(systemForeground());
++        super.draw(canvas,text,start,end,x,top,y,bottom,paint);
++    }
++}
+--- a/terminal-view/src/main/java/com/termux/view/TerminalView.java
++++ b/terminal-view/src/main/java/com/termux/view/TerminalView.java
+@@ -7,6 +7,7 @@
+ import android.content.ClipboardManager;
+ import android.content.Context;
+ import android.graphics.Canvas;
++import android.graphics.Rect;
+ import android.graphics.Typeface;
+ import android.os.Build;
+ import android.os.Handler;
+@@ -90,6 +91,7 @@
+     private final Handler mDragHandler = new Handler(Looper.getMainLooper());
+     private final Runnable mDragLongPress = this::handleDragLongPress;
+     private DragMagnifier mDragMagnifier;
++    private LongPressActionMenu mLongPressActionMenu;
+     private final AnchorCellMarker mAnchorCellMarker=new AnchorCellMarker();
+     private int mAnchorMaskColor=AnchorMaskStyle.DEFAULT_COLOR;
+     private int mAnchorMaskTransparency=AnchorMaskStyle.DEFAULT_TRANSPARENCY;
+@@ -138,6 +140,59 @@
+             mDragState.longPress(SystemClock.uptimeMillis());
+         syncDragMagnifier();
+         invalidate();
++    }
++
++    private boolean canShowLongPressMenu() {
++        return mTerminalGestureDrag && mDragState.hasMenuRequest() && mEmulator!=null
++            && mEmulator.isMouseDragTrackingActive() && isAttachedToWindow() && isShown()
++            && hasWindowFocus() && hasFocus() && getWidth()>0 && getHeight()>0;
++    }
++
++    private void showLongPressMenu(MotionEvent event) {
++        if(!mDragState.hasMenuRequest())return;
++        mGestureRecognizer.cancelTapHistory(event);
++        if(!canShowLongPressMenu()) { cancelGestureDrag();return; }
++        LongPressActionMenu menu=new LongPressActionMenu(this,mTerminalLongPressAnchored,
++            mDragState.getAnchorX(),mDragState.getAnchorY());
++        mLongPressActionMenu=menu;
++        if(!menu.show())cancelGestureDrag();
++    }
++
++    private void dismissLongPressMenu() {
++        LongPressActionMenu menu=mLongPressActionMenu;mLongPressActionMenu=null;
++        if(menu!=null)menu.dismiss();
++    }
++
++    void onLongPressMenuDismissed(LongPressActionMenu menu) {
++        if(mLongPressActionMenu!=menu)return;
++        mLongPressActionMenu=null;mDragState.dismissMenu();invalidate();
++    }
++
++    void getLongPressMenuRect(float x,float y,Rect outRect) {
++        if(mEmulator==null) { outRect.setEmpty();return; }
++        TapRegion region=gestureRegion(getGestureCell(x,y));
++        outRect.set((int)Math.floor(region.left),(int)Math.floor(region.top),
++            (int)Math.ceil(region.right),(int)Math.ceil(region.bottom));
++    }
++
++    void performLongPressAction(LongPressActionMenu menu,int action) {
++        if(mLongPressActionMenu!=menu || !canShowLongPressMenu())return;
++        if(action>=LongPressActionMenu.ANCHOR && action<=LongPressActionMenu.TRIPLE_ANCHOR) {
++            if(!mDragState.confirmMenuAnchor(action-LongPressActionMenu.ANCHOR+1))return;
++        } else {
++            int button=action==LongPressActionMenu.RIGHT?2:TerminalEmulator.MOUSE_LEFT_BUTTON; // SGR right button.
++            int clicks=action==LongPressActionMenu.DOUBLE?2:action==LongPressActionMenu.TRIPLE?3:1;
++            mDragState.dismissMenu();
++            MotionEvent event=MotionEvent.obtain(0,0,MotionEvent.ACTION_MOVE,
++                clampGestureX(menu.x),clampGestureY(menu.y),0);
++            try {
++                for(int i=0;i<clicks;i++) {
++                    sendMouseEventCode(event,button,true);
++                    sendMouseEventCode(event,button,false);
++                }
++            } finally { event.recycle(); }
++        }
++        dismissLongPressMenu();invalidate();
+     }
+     /** Keep track of where mouse touch event started which we report as mouse scroll. */
+     private int mMouseScrollStartX = -1, mMouseScrollStartY = -1;
+@@ -619,7 +674,7 @@
+ 
+     public void onScreenUpdated() {
+         syncDragGrid();
+-        if ((mDragState.isDragging() || mDragState.hasAnchoredDrag()) && (mEmulator == null || !mEmulator.isMouseDragTrackingActive()))
++        if ((mDragState.needsMagnifier() || mDragState.hasAnchoredDrag() || mDragState.hasMenuRequest()) && (mEmulator == null || !mEmulator.isMouseDragTrackingActive()))
+             cancelGestureDrag();
+         if (mEmulator == null) return;
+ 
+@@ -827,6 +882,7 @@
+         }
+         if (!event.isFromSource(InputDevice.SOURCE_MOUSE)) {
+             if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
++                if(mLongPressActionMenu!=null || mDragState.hasMenuRequest())cancelGestureDrag();
+                 syncDragGrid();
+                 mEnhancedTouch = mTerminalGestureDrag && mEmulator.isMouseDragTrackingActive() && !isSelectingText();
+                 mGestureRecognizer.setLongPressEnabled(!mEnhancedTouch);
+@@ -845,7 +901,7 @@
+                 if (!mEmulator.isMouseDragTrackingActive()) cancelGestureDrag();
+                 switch (event.getActionMasked()) {
+                     case MotionEvent.ACTION_POINTER_DOWN:
+-                        mDragHandler.removeCallbacks(mDragLongPress); mDragState.multi(); break;
++                        dismissLongPressMenu();mDragHandler.removeCallbacks(mDragLongPress); mDragState.multi(); break;
+                     case MotionEvent.ACTION_MOVE:
+                         mDragTouchX = event.getX(); mDragTouchY = event.getY();
+                         mDragState.move(event.getX(),event.getY()); break;
+@@ -854,7 +910,8 @@
+                         int[] cell = getGestureCell(event);
+                         float x=mDragState.isAdjustingAnchor()?clampGestureX(event.getX()):event.getX();
+                         float y=mDragState.isAdjustingAnchor()?clampGestureY(event.getY()):event.getY();
+-                        mDragState.up(x,y,event.getEventTime(),gestureRegion(cell)); break;
++                        mDragState.up(x,y,event.getEventTime(),gestureRegion(cell));
++                        syncDragMagnifier();showLongPressMenu(event);break;
+                     }
+                     case MotionEvent.ACTION_CANCEL:
+                         cancelGestureDrag(); break;
+@@ -1677,7 +1734,7 @@
+ 
+     /** Returns true only when a local anchor workflow was active. Does not change the saved mode. */
+     public boolean cancelAnchoredDrag() {
+-        if (!mDragState.hasAnchoredDrag()) return false;
++        if (!mDragState.hasAnchoredDrag() && !mDragState.hasMenuRequest()) return false;
+         cancelGestureDrag();return true;
+     }
+ 
+@@ -1705,7 +1762,7 @@
+         return clampGestureY(mDragState.isAdjustingAnchor()?mDragState.getTargetY():mDragState.getAnchorY());
+     }
+     List<TapRegion> getAnchorMarkerRegions() {
+-        if (mEmulator==null || (!mDragState.isAdjustingAnchor() && !mDragState.hasAnchor())) return Collections.emptyList();
++        if (mEmulator==null || !mDragState.isAnchorWaiting()) return Collections.emptyList();
+         int[] cell=getGestureCell(anchorMarkerX(),anchorMarkerY());
+         List<TapRegion> regions=new ArrayList<>();
+         for (GlyphFootprint.Span span:GlyphFootprint.at(mEmulator.getScreen(),cell[0],cell[1],mTopRow,mEmulator.mColumns,mEmulator.mRows)) {
+@@ -1763,6 +1820,7 @@
+     public void cancelGestureDrag() {
+         mDragHandler.removeCallbacks(mDragLongPress);
+         dismissDragMagnifier();
++        dismissLongPressMenu();
+         mDragState.cancel(); mScroller.abortAnimation(); resetScrollGesture(true);
+         invalidate();
+         // Suppress the rest of this gesture until the next DOWN.
+--- /dev/null
++++ b/terminal-view/src/main/res/drawable/ic_mouse_drag_anchor.xml
+@@ -0,0 +1,5 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:fillColor="#FF000000" android:fillAlpha="0.24" android:pathData="M0,5h9v14H0z"/>
++    <path android:fillColor="#FF000000" android:fillType="evenOdd" android:pathData="M1,17L4,7h2l3,10H7l-0.7,-2.5H3.7L3,17zM4.1,13h1.8L5,9.5zM10,7h1.5v4c0.5,-0.6 1.1,-0.9 1.9,-0.9c1.8,0 2.8,1.4 2.8,3.5s-1,3.6 -2.8,3.6c-0.8,0 -1.5,-0.3 -1.9,-0.9V17H10zM11.5,13.6c0,1.4 0.5,2.2 1.5,2.2s1.5,-0.8 1.5,-2.2s-0.5,-2.1 -1.5,-2.1s-1.5,0.7 -1.5,2.1zM22.5,11.1l-0.9,1.1c-0.5,-0.5 -1,-0.7 -1.6,-0.7c-1,0 -1.6,0.8 -1.6,2.1s0.6,2.2 1.6,2.2c0.6,0 1.1,-0.2 1.6,-0.7l0.9,1.1c-0.7,0.7 -1.6,1 -2.6,1c-2,0 -3.2,-1.4 -3.2,-3.6s1.2,-3.5 3.2,-3.5c1,0 1.9,0.3 2.6,1z"/>
++</vector>
+--- /dev/null
++++ b/terminal-view/src/main/res/drawable/ic_mouse_left_click.xml
+@@ -0,0 +1,5 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:fillColor="#FF000000" android:pathData="M12,2C7.6,2 5,5 5,9v6c0,4 2.6,7 7,7s7,-3 7,-7V9c0,-4 -2.6,-7 -7,-7zM12,4c3.2,0 5,2.1 5,5v6c0,3 -1.8,5 -5,5s-5,-2 -5,-5V9c0,-2.9 1.8,-5 5,-5z"/>
++    <path android:fillColor="#FF000000" android:pathData="M7,10V9c0,-2.8 1.5,-4.7 4,-5v6zM11,3h2v8h-2zM6,10h12v1H6z"/>
++</vector>
+--- /dev/null
++++ b/terminal-view/src/main/res/drawable/ic_mouse_right_click.xml
+@@ -0,0 +1,5 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:fillColor="#FF000000" android:pathData="M12,2C7.6,2 5,5 5,9v6c0,4 2.6,7 7,7s7,-3 7,-7V9c0,-4 -2.6,-7 -7,-7zM12,4c3.2,0 5,2.1 5,5v6c0,3 -1.8,5 -5,5s-5,-2 -5,-5V9c0,-2.9 1.8,-5 5,-5z"/>
++    <path android:fillColor="#FF000000" android:pathData="M13,4c2.5,0.3 4,2.2 4,5v1h-4zM11,3h2v8h-2zM6,10h12v1H6z"/>
++</vector>
+--- a/terminal-view/src/main/res/values/strings.xml
++++ b/terminal-view/src/main/res/values/strings.xml
+@@ -3,4 +3,11 @@
+   <string name="copy_text">Copy</string>
+   <string name="text_selection_more">More…</string>
+   <string name="send_selection">Apply</string>
++  <string name="mouse_left_click">左击</string>
++  <string name="mouse_right_click">右击</string>
++  <string name="mouse_double_click">左键双击</string>
++  <string name="mouse_triple_click">左键三击</string>
++  <string name="mouse_drag_anchor">设为拖动起点</string>
++  <string name="mouse_double_anchor">设为双击拖动起点</string>
++  <string name="mouse_triple_anchor">设为三击拖动起点</string>
+ </resources>

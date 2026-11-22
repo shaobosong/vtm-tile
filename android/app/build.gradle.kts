@@ -46,10 +46,15 @@ android {
     sourceSets.getByName("main").assets.srcDir("build/generated/localAssets")
     sourceSets.getByName("main").assets.srcDir("../licenses")
     buildFeatures { compose = true }
+    testOptions { unitTests.isIncludeAndroidResources = true }
+}
+tasks.withType<Test>().configureEach {
+    systemProperty("vtm.nativeMenuReportDir", layout.buildDirectory.dir("reports/native-menu/$name").get().asFile.absolutePath)
 }
 dependencies {
     implementation(project(":terminal-view"))
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.16.1")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
     testImplementation("org.json:json:20240303")
     testImplementation("org.apache.sshd:sshd-core:2.16.0")

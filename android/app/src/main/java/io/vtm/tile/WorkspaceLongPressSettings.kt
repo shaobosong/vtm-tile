@@ -30,8 +30,8 @@ enum class TerminalLongPressMode(val storedValue:String,val label:String) {
                     modifier=Modifier.testTag("long-press-${item.storedValue}"))
             }
         }
-        Text(if(mode==TerminalLongPressMode.DIRECT)"长按后直接拖动，松手完成；连击拖动保持原有操作"
-            else "首次长按微调起点，半透明遮罩标出起点字符，松手锚定；再次长按从起点拖到手指位置，随后跟随，松手完成。轻点取消锚定并正常点击，连击沿用原有操作；返回或滚屏也可取消",
+        Text(if(mode==TerminalLongPressMode.DIRECT)"长按后移动可直接拖动，松手完成；未拖动时松手弹出系统菜单，可左击、右击或在更多中双击、三击。连击拖动保持原有操作"
+            else "首次长按微调位置，松手弹出系统菜单，可点击或选择单击、双击、三击拖动锚点。选择锚点后显示起点遮罩；再次长按执行对应拖动，松手完成。长按和拖动期间隐藏遮罩；轻点、返回或滚屏可取消锚定，连击沿用原有操作",
             style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         if(mode==TerminalLongPressMode.ANCHORED) WorkspaceAnchorMaskSettings(history,bitmap)
     }

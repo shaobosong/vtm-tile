@@ -4,6 +4,7 @@ import android.os.SystemClock
 import android.graphics.Color
 import android.graphics.Point
 import android.view.KeyEvent
+import android.view.ActionMode
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
@@ -114,6 +115,17 @@ class TerminalDragMagnifierTest {
     }
 
     private fun dragState()=field("mDragState") as GestureDragState
+    private fun menuCallback()=field("mLongPressActionMenu") as ActionMode.Callback2?
+    private fun menuMode():ActionMode {
+        val callback=menuCallback()!!
+        return callback.javaClass.getDeclaredField("actionMode").apply{isAccessible=true}.get(callback) as ActionMode
+    }
+    private fun menuItems()=menuMode().menu.let { menu -> List(menu.size()){menu.getItem(it)} }
+    private fun chooseMenu(label:String) {
+        val callback=menuCallback()!!;val mode=menuMode()
+        val item=menuItems().single{(it.contentDescription?:it.title).toString()==label}
+        assertTrue(callback.onActionItemClicked(mode,item));assertNull(menuCallback())
+    }
     @Suppress("UNCHECKED_CAST")
     private fun markerRegions()=TerminalView::class.java.getDeclaredMethod("getAnchorMarkerRegions")
         .apply{isAccessible=true}.invoke(view) as List<TapRegion>
@@ -131,8 +143,98 @@ class TerminalDragMagnifierTest {
         val down=startLongPress()
         assertTrue(dragState().isAdjustingAnchor());assertTrue(events.isEmpty())
         touch(MotionEvent.ACTION_UP,down,SystemClock.uptimeMillis())
+        assertTrue(dragState().hasMenuRequest());assertNull(markerRegion())
+        chooseMenu("设为拖动起点")
         assertTrue(dragState().isAnchorWaiting());assertNull(magnifier())
         return down
+    }
+
+    @Test fun nativeMenuClickActionsSendOnlyTheirRequestedSequence() {
+        scenario.onActivity {
+            for((label,button,clicks) in listOf(Triple("左击",0,1),Triple("右击",2,1),
+                Triple("左键双击",0,2),Triple("左键三击",0,3))) {
+                events.clear()
+                val down=startLongPress();assertTrue(events.isEmpty());assertNull(menuCallback())
+                touch(MotionEvent.ACTION_UP,down,SystemClock.uptimeMillis())
+                assertTrue(events.isEmpty());assertEquals(ActionMode.TYPE_FLOATING,menuMode().type)
+                assertEquals(listOf("左击","右击","左键双击","左键三击"),
+                    menuItems().map{(it.contentDescription?:it.title).toString()})
+                chooseMenu(label)
+                assertEquals(List(clicks){listOf("$button:3,1:true","$button:3,1:false")}.flatten(),events)
+                assertFalse(dragState().hasAnchoredDrag());assertNull(markerRegion())
+            }
+        }
+    }
+
+    @Test fun nativeAnchoredMenuOffersAllActionsAndDefersClicksUntilTheNextLongPress() {
+        scenario.onActivity {
+            view.setTerminalLongPressAnchored(true)
+            for((index,label) in listOf("设为拖动起点","设为双击拖动起点","设为三击拖动起点").withIndex()) {
+                events.clear();val down=startLongPress()
+                touch(MotionEvent.ACTION_MOVE,down,SystemClock.uptimeMillis(),view.width*.55f,view.height*.4f)
+                touch(MotionEvent.ACTION_UP,down,SystemClock.uptimeMillis(),view.width*.55f,view.height*.4f)
+                assertEquals(7,menuItems().size);assertNull(markerRegion());assertTrue(events.isEmpty())
+                chooseMenu(label);assertTrue(events.isEmpty());assertMarkerCell(4,1)
+                val next=SystemClock.uptimeMillis()-ViewConfiguration.getLongPressTimeout()-10L
+                touch(MotionEvent.ACTION_DOWN,next,x=view.width*.8f,y=view.height*.8f)
+                assertNull(markerRegion());assertTrue(events.isEmpty())
+                (field("mDragLongPress") as Runnable).run()
+                val leading=List(index){listOf("0:4,1:true","0:4,1:false")}.flatten()
+                assertEquals(leading+listOf("0:4,1:true","32:6,3:true"),events)
+                touch(MotionEvent.ACTION_UP,next,SystemClock.uptimeMillis(),view.width*.8f,view.height*.8f)
+                assertEquals(leading+listOf("0:4,1:true","32:6,3:true","0:6,3:false"),events)
+                assertNull(menuCallback());assertNull(markerRegion())
+            }
+        }
+    }
+
+    @Test fun nativeMenuDismissalAndStaleCallbacksCannotClickOrCreateAnAnchor() {
+        scenario.onActivity {
+            for(anchored in listOf(false,true)) {
+                view.setTerminalLongPressAnchored(anchored)
+                val down=startLongPress();touch(MotionEvent.ACTION_UP,down,SystemClock.uptimeMillis())
+                val callback=menuCallback()!!;val mode=menuMode();val item=menuItems().first()
+                mode.finish()
+                assertNull(menuCallback());assertFalse(dragState().hasMenuRequest());assertNull(markerRegion())
+                callback.onActionItemClicked(mode,item);assertTrue(events.isEmpty())
+                val next=startLongPress();touch(MotionEvent.ACTION_UP,next,SystemClock.uptimeMillis())
+                val current=menuCallback()
+                callback.onDestroyActionMode(mode);callback.onActionItemClicked(mode,item)
+                assertSame(current,menuCallback());assertTrue(events.isEmpty())
+                val tap=SystemClock.uptimeMillis();touch(MotionEvent.ACTION_DOWN,tap)
+                assertNull(menuCallback());assertTrue(events.isEmpty())
+                touch(MotionEvent.ACTION_UP,tap,tap+10)
+                assertEquals(listOf("0:3,1:true","0:3,1:false"),events)
+                view.cancelGestureDrag();events.clear()
+            }
+        }
+    }
+
+    @Test fun nativeMenuBoundsAndInterruptionsNeverSendMouseInput() {
+        scenario.onActivity {
+            val interruptions=listOf<()->Unit>({view.cancelGestureDrag()},
+                {view.onWindowFocusChanged(false)}, {view.setTerminalGestureDrag(false)},
+                {view.dispatchWindowVisibilityChanged(View.GONE)},
+                {touch(MotionEvent.ACTION_POINTER_DOWN,SystemClock.uptimeMillis())},
+                {touch(MotionEvent.ACTION_CANCEL,SystemClock.uptimeMillis())},
+                {append("\u001b[?1002l");view.onScreenUpdated()},
+                {view.setTextSize(28)},
+                {touch(MotionEvent.ACTION_HOVER_MOVE,SystemClock.uptimeMillis(),source=InputDevice.SOURCE_MOUSE)})
+            for(interrupt in interruptions) {
+                view.onWindowFocusChanged(true);view.dispatchWindowVisibilityChanged(View.VISIBLE)
+                view.requestFocus();view.setTerminalGestureDrag(true);view.setTerminalLongPressAnchored(true)
+                view.setTextSize(20);append("\u001b[?1002h")
+                val down=startLongPress()
+                touch(MotionEvent.ACTION_UP,down,SystemClock.uptimeMillis(),view.width+50f,view.height+50f)
+                val rect=android.graphics.Rect()
+                menuCallback()!!.onGetContentRect(menuMode(),view,rect)
+                assertTrue(rect.left>=0 && rect.top>=0 && rect.right<=view.width && rect.bottom<=view.height)
+                assertTrue(rect.contains(view.width-1,view.height-1))
+                interrupt()
+                assertNull(menuCallback());assertFalse(dragState().hasMenuRequest())
+                assertNull(markerRegion());assertTrue(events.isEmpty())
+            }
+        }
     }
 
     @Test fun maskCoversWholeWideGlyphsAndAppearanceChangesNeverCancelAnAnchorOrDrag() {
@@ -143,10 +245,12 @@ class TerminalDragMagnifierTest {
             val y=(view.getPointY(0)+view.getPointY(1))/2f
             val down=SystemClock.uptimeMillis()-ViewConfiguration.getLongPressTimeout()-10L
             touch(MotionEvent.ACTION_DOWN,down,x=x,y=y);(field("mDragLongPress") as Runnable).run()
+            assertNull(markerRegion())
+            touch(MotionEvent.ACTION_UP,down,SystemClock.uptimeMillis(),x,y)
+            assertNull(markerRegion());chooseMenu("设为拖动起点")
             val region=markerRegion()!!
             assertEquals(view.getPointX(0).toFloat(),region.left,1f)
             assertEquals(view.getPointX(2).toFloat(),region.right,1f)
-            touch(MotionEvent.ACTION_UP,down,SystemClock.uptimeMillis(),x,y)
             val source=dragState().anchorX
             view.setTerminalAnchorMask(0xffffd54f.toInt(),40)
             assertTrue(dragState().isAnchorWaiting());assertTrue(events.isEmpty())
@@ -154,6 +258,7 @@ class TerminalDragMagnifierTest {
             val next=SystemClock.uptimeMillis()-ViewConfiguration.getLongPressTimeout()-10L
             touch(MotionEvent.ACTION_DOWN,next,x=view.width*.8f,y=view.height*.8f)
             (field("mDragLongPress") as Runnable).run()
+            assertNull(markerRegion())
             val before=events.toList();val lens=magnifier()
             view.setTerminalAnchorMask(0xff42a5f5.toInt(),100)
             assertTrue(dragState().isDragging());assertEquals(before,events);assertSame(lens,magnifier())
@@ -177,6 +282,9 @@ class TerminalDragMagnifierTest {
             val x=(view.getPointX(1)+view.getPointX(2))/2f
             val y=(view.getPointY(1)+view.getPointY(2))/2f
             touch(MotionEvent.ACTION_DOWN,down,x=x,y=y);(field("mDragLongPress") as Runnable).run()
+            assertNull(markerRegion())
+            touch(MotionEvent.ACTION_UP,down,SystemClock.uptimeMillis(),x,y)
+            chooseMenu("设为拖动起点")
             val regions=markerRegions()
             assertEquals(3,regions.size)
             assertEquals(view.getPointX(1).toFloat(),regions[0].left,0f)
@@ -194,10 +302,11 @@ class TerminalDragMagnifierTest {
         scenario.onActivity {
             view.setTerminalLongPressAnchored(true)
             val down=startLongPress()
-            assertMarkerCell(3,1)
+            assertNull(markerRegion())
             touch(MotionEvent.ACTION_MOVE,down,SystemClock.uptimeMillis(),view.width+100f,view.height+100f)
-            assertNotNull(magnifier());assertTrue(events.isEmpty());assertMarkerCell(7,3)
+            assertNotNull(magnifier());assertTrue(events.isEmpty());assertNull(markerRegion())
             touch(MotionEvent.ACTION_UP,down,SystemClock.uptimeMillis(),view.width+100f,view.height+100f)
+            assertNull(markerRegion());chooseMenu("设为拖动起点")
             assertEquals(view.width-1f,dragState().anchorX,0f)
             assertEquals(view.height-1f,dragState().anchorY,0f)
             assertTrue(events.isEmpty());assertNull(magnifier());assertMarkerCell(7,3)
@@ -253,7 +362,7 @@ class TerminalDragMagnifierTest {
         }
     }
 
-    @Test fun markerFollowsAdjustmentThenStaysAtTheSourceForNaturalAndFittedGrids() {
+    @Test fun markerOnlyAppearsAfterMenuConfirmationAndHidesDuringPressAndDragForBothGrids() {
         scenario.onActivity {
             for(fit in listOf(false,true)) {
                 view.cancelGestureDrag();events.clear();view.setTerminalFit(fit)
@@ -262,15 +371,17 @@ class TerminalDragMagnifierTest {
                 fun centerY(row:Int)=(view.getPointY(row)+view.getPointY(row+1))/2f
                 val down=SystemClock.uptimeMillis()-ViewConfiguration.getLongPressTimeout()-10L
                 touch(MotionEvent.ACTION_DOWN,down,x=centerX(2),y=centerY(1))
-                (field("mDragLongPress") as Runnable).run();assertMarkerCell(2,1)
+                (field("mDragLongPress") as Runnable).run();assertNull(markerRegion())
                 touch(MotionEvent.ACTION_MOVE,down,SystemClock.uptimeMillis(),centerX(3),centerY(2))
-                assertMarkerCell(3,2)
+                assertNull(markerRegion())
                 touch(MotionEvent.ACTION_UP,down,SystemClock.uptimeMillis(),centerX(3),centerY(2))
+                assertNull(markerRegion());chooseMenu("设为拖动起点")
                 assertMarkerCell(3,2)
                 val next=SystemClock.uptimeMillis()-ViewConfiguration.getLongPressTimeout()-10L
                 touch(MotionEvent.ACTION_DOWN,next,x=centerX(6),y=centerY(0))
+                assertNull(markerRegion())
                 (field("mDragLongPress") as Runnable).run()
-                assertTrue(dragState().isDragging());assertMarkerCell(3,2)
+                assertTrue(dragState().isDragging());assertNull(markerRegion())
                 touch(MotionEvent.ACTION_UP,next,SystemClock.uptimeMillis(),centerX(6),centerY(0))
                 assertNull(markerRegion());assertNull(magnifier())
             }
@@ -332,7 +443,7 @@ class TerminalDragMagnifierTest {
         scenario.onActivity {
             val down = startLongPress()
             val lens = magnifier()
-            assertEquals(listOf("0:3,1:true"), events)
+            assertTrue(events.isEmpty());assertFalse(dragState().isDragging())
             touch(MotionEvent.ACTION_MOVE, down, SystemClock.uptimeMillis(), view.width * .7f)
             assertSame(lens, magnifier())
             touch(MotionEvent.ACTION_UP, down, SystemClock.uptimeMillis(), view.width * .7f)

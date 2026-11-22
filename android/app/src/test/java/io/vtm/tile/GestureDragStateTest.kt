@@ -21,7 +21,7 @@ class GestureDragStateTest {
     @Test fun longPressStartsAtOriginalPositionAndReleases() {
         val f=Fixture();f.state.down(10f,10f,0);f.state.move(12f,10f)
         f.state.longPress(499);assertTrue(f.events.isEmpty());assertFalse(f.state.isDragging())
-        f.state.longPress(500);assertTrue(f.state.isDragging())
+        f.state.longPress(500);assertFalse(f.state.isDragging());assertTrue(f.events.isEmpty())
         f.state.move(30f,40f);assertTrue(f.state.isDragging());f.state.up(35f,40f,700)
         assertFalse(f.state.isDragging())
         assertEquals(listOf("10.0,10.0:down","30.0,40.0:move","35.0,40.0:up"),f.events)
@@ -44,12 +44,12 @@ class GestureDragStateTest {
     }
     @Test fun multiAndCancelReleaseOnceAndSuppressRemainder() {
         for(multi in listOf(false,true)) {
-            val f=Fixture();f.state.down(10f,10f,0);f.state.longPress(500)
+            val f=Fixture();f.state.down(10f,10f,0);f.state.longPress(500);f.state.move(30f,10f)
             if(multi)f.state.multi() else f.state.cancel()
             assertFalse(f.state.isDragging())
             f.state.move(80f,80f);f.state.longPress(1000);f.state.up(80f,80f,1100);f.state.cancel()
-            assertEquals(listOf("10.0,10.0:down","10.0,10.0:up"),f.events)
-            f.state.down(80f,80f,1200);assertEquals(2,f.events.size)
+            assertEquals(listOf("10.0,10.0:down","30.0,10.0:move","30.0,10.0:up"),f.events)
+            f.state.down(80f,80f,1200);assertEquals(3,f.events.size)
         }
     }
 
@@ -131,8 +131,9 @@ class GestureDragStateTest {
     @Test fun firstLongPressStillUsesTheActualPressPosition() {
         val f=Fixture();val a=TapRegion(30f,20f,40f,30f)
         f.state.down(34f,24f,0,a,8f);f.state.longPress(500)
-        assertEquals("34.0,24.0:down",f.events.last())
+        assertTrue(f.events.isEmpty())
         f.state.move(45f,35f);f.state.up(45f,35f,600,a)
+        assertEquals("34.0,24.0:down",f.events.first())
         assertEquals(listOf("45.0,35.0:move","45.0,35.0:up"),f.events.takeLast(2))
     }
 
@@ -140,5 +141,38 @@ class GestureDragStateTest {
         val f=Fixture();val a=TapRegion(0f,0f,10f,20f)
         f.state.down(5f,10f,0,a,48f);f.state.up(5f,10f,20,a)
         f.state.down(-1000f,10f,100,a,48f);assertFalse(f.state.isDragging())
+    }
+
+    @Test fun stationaryLongPressRequestsMenuAtReleaseWithoutMouseEventsOrClickChain() {
+        val f=Fixture();f.state.down(10f,10f,0);f.state.longPress(500)
+        assertTrue(f.state.needsMagnifier());assertFalse(f.state.isDragging())
+        f.state.move(13f,12f);f.state.up(14f,12f,600)
+        assertTrue(f.state.hasMenuRequest());assertFalse(f.state.hasAnchor())
+        assertFalse(f.state.needsMagnifier());assertTrue(f.events.isEmpty())
+        assertEquals(14f,f.state.anchorX,0f);assertEquals(12f,f.state.anchorY,0f)
+        assertFalse(f.state.confirmMenuAnchor(1))
+        f.state.dismissMenu();f.state.down(14f,12f,650)
+        assertFalse(f.state.isDragging());assertTrue(f.events.isEmpty())
+    }
+
+    @Test fun crossingSlopOnlyAtReleaseStillEmitsACompleteDrag() {
+        val f=Fixture();f.state.down(10f,10f,0);f.state.longPress(500);f.state.up(30f,40f,600)
+        assertEquals(listOf("10.0,10.0:down","30.0,40.0:move","30.0,40.0:up"),f.events)
+        assertFalse(f.state.hasMenuRequest())
+    }
+
+    @Test fun returningToStartAfterDraggingNeverRequestsMenu() {
+        val f=Fixture();f.state.down(10f,10f,0);f.state.longPress(500)
+        f.state.move(30f,40f);f.state.move(10f,10f);f.state.up(10f,10f,700)
+        assertFalse(f.state.hasMenuRequest());assertEquals("10.0,10.0:up",f.events.last())
+    }
+
+    @Test fun interruptingLocalLongPressNeverReleasesAnUnpressedButtonOrShowsMenu() {
+        for(multi in listOf(false,true)) {
+            val f=Fixture();f.state.down(10f,10f,0);f.state.longPress(500)
+            if(multi)f.state.multi()else f.state.cancel()
+            f.state.up(10f,10f,600);assertTrue(f.events.isEmpty())
+            assertFalse(f.state.hasMenuRequest());assertFalse(f.state.needsMagnifier())
+        }
     }
 }
