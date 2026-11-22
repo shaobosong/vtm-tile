@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">VTM Tile</string>
+    <string name="font_size_overlay_label">字号</string>
 </resources>

@@ -115,6 +115,7 @@ class MainActivity:ComponentActivity() {
             }
         }
         val density=LocalDensity.current
+        val overlayColors=MaterialTheme.colorScheme
         val config=LocalConfiguration.current
         val keyboardState=Workspace.keyboardState
         var shortcutHeight by remember{mutableStateOf(81.dp)}
@@ -135,7 +136,7 @@ class MainActivity:ComponentActivity() {
                         onSettings={showSettings=true},onDetails={showDetails=true},onDisconnect={requestDisconnect()},
                         trackpadEnabled=settings.terminalInputMode==TerminalInputMode.TRACKPAD,onToggleTrackpad={toggleTrackpad()},state=actionsMenu)
                 }
-                key(viewGeneration) { AndroidView(factory={TerminalView(it,Workspace.keyboardState).also {terminal=it}},update={Workspace.revision;it.setInteractionAllowed(allowInput);it.terminal.setTerminalFit(settings.terminalFit);it.terminal.setTerminalMultiTapExpansionDp(settings.terminalMultiTapExpansionDp);it.terminal.setSelectionExtraDelimiters(settings.terminalSelectionExtraDelimiters);it.terminal.setTerminalGestureDrag(settings.terminalGestureDrag);it.terminal.setTerminalLongPressAnchored(settings.terminalLongPressMode==TerminalLongPressMode.ANCHORED);it.terminal.setTerminalAnchorMask(settings.terminalAnchorMaskColor,settings.terminalAnchorMaskTransparencyPercent);if(interactive)it.bind();it.setFontSize(settings.font,false);it.setFontFamily(settings.fontIds);it.terminal.setCellWidthScale(settings.cellWidth);it.terminal.setLineHeight(settings.lineHeight);it.setWorkspaceBackground(settings.background);it.setInputMode(settings.terminalInputMode,settings.terminalFit,settings.trackpad);it.modifierState=modifiers},modifier=Modifier.weight(1f).fillMaxWidth().clipToBounds()) }
+                key(viewGeneration) { AndroidView(factory={TerminalView(it,Workspace.keyboardState).also {terminal=it}},update={Workspace.revision;it.setInteractionAllowed(allowInput);it.setFontSizeOverlayColors(overlayColors);it.terminal.setTerminalFit(settings.terminalFit);it.terminal.setTerminalMultiTapExpansionDp(settings.terminalMultiTapExpansionDp);it.terminal.setSelectionExtraDelimiters(settings.terminalSelectionExtraDelimiters);it.terminal.setTerminalGestureDrag(settings.terminalGestureDrag);it.terminal.setTerminalLongPressAnchored(settings.terminalLongPressMode==TerminalLongPressMode.ANCHORED);it.terminal.setTerminalAnchorMask(settings.terminalAnchorMaskColor,settings.terminalAnchorMaskTransparencyPercent);if(interactive)it.bind();it.setFontSize(settings.font,false);it.setFontFamily(settings.fontIds);it.terminal.setCellWidthScale(settings.cellWidth);it.terminal.setLineHeight(settings.lineHeight);it.setWorkspaceBackground(settings.background);it.setInputMode(settings.terminalInputMode,settings.terminalFit,settings.trackpad);it.modifierState=modifiers},modifier=Modifier.weight(1f).fillMaxWidth().clipToBounds()) }
                 ShortcutBar(keyLayout,modifiers,onKey=::sendKey,
                     modifier=Modifier.heightIn(max=maxBarHeight).verticalScroll(rememberScrollState()).onSizeChanged{shortcutHeight=with(density){it.height.toDp()}},
                     repeatHz=settings.repeatHz,enabled=allowInput,trackpadEnabled=settings.terminalInputMode==TerminalInputMode.TRACKPAD,
